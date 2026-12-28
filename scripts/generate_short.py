@@ -1,0 +1,531 @@
+#!/usr/bin/env python3
+"""
+Bhagavad Gita YouTube Shorts Generator (High-Retention Edition)
+Generates a 1080x1920 (9:16) Short in continuous sequential order (1.1 -> 18.78):
+  - Animated Ken Burns zoom on the chapter-matched devotional artwork
+  - 2-second visual hook + Sanskrit shloka recitation
+  - Multi-beat Hindi explanation cards synced to audio for >80% retention
+  - Animated golden progress bar + tight pacing for seamless looping
+"""
+
+import argparse
+import asyncio
+import json
+import re
+import subprocess
+import tempfile
+from pathlib import Path
+
+import edge_tts
+from gtts import gTTS
+from PIL import Image, ImageDraw, ImageFont
+
+ROOT_DIR = Path(__file__).resolve().parent.parent
+ASSETS_DIR = ROOT_DIR / "assets" / "branding"
+SCENES_DIR = ROOT_DIR / "assets" / "scenes"
+DATA_FILE = ROOT_DIR / "data" / "shlokas.json"
+STATE_FILE = ROOT_DIR / "data" / "state.json"
+OUTPUT_DIR = ROOT_DIR / "output"
+
+FONT_SERIF_BOLD = "/usr/share/fonts/truetype/noto/NotoSerifDevanagari-Bold.ttf"
+FONT_SANS_BOLD = "/usr/share/fonts/truetype/noto/NotoSansDevanagari-Bold.ttf"
+FONT_SANS_REG = "/usr/share/fonts/truetype/noto/NotoSansDevanagari-Regular.ttf"
+FONT_LATIN_BOLD = "/usr/share/fonts/truetype/noto/NotoSans-Bold.ttf"
+FONT_LATIN_REG = "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf"
+
+WIDTH, HEIGHT = 1080, 1920
+CHANNEL_HANDLE = "@GitaSaarHindi"
+CHANNEL_NAME = "गीता सार हिंदी"
+
+# Scene window geometry (used for both alpha cutout and ffmpeg zoompan placement)
+SCENE_W, SCENE_H = 920, 490
+SCENE_X, SCENE_Y = (WIDTH - SCENE_W) // 2, 315
+
+# Color Palette
+GOLD = (245, 199, 107)
+GOLD_DIM = (212, 175, 55)
+CREAM = (248, 241, 228)
+WHITE = (255, 255, 255)
+SAFFRON = (232, 122, 62)
+CARD_BG = (10, 15, 36, 226)
+CARD_BORDER = (212, 175, 55, 185)
+
+THEME_IMAGE_MAP = {
+    "kurukshetra_chariot": "kurukshetra_chariot.jpg",
+    "karma_yoga": "karma_yoga.jpg",
+    "divine_knowledge": "divine_knowledge.jpg",
+    "meditation_peace": "meditation_peace.jpg",
+    "bhakti_devotion": "bhakti_devotion.jpg",
+    "vishwaroopa": "vishwaroopa.jpg",
+    "cosmic_divine": "vishwaroopa.jpg",
+}
+
+
+def load_dataset() -> list[dict]:
+    with open(DATA_FILE, "r", encoding="utf-8") as f:
+        return json.load(f)
+
+
+def load_state() -> dict:
+    if STATE_FILE.exists():
+        with open(STATE_FILE, "r", encoding="utf-8") as f:
+            return json.load(f)
+    return {"next_order": 1, "completed_orders": []}
+
+
+def save_state(state: dict) -> None:
+    STATE_FILE.parent.mkdir(parents=True, exist_ok=True)
+    with open(STATE_FILE, "w", encoding="utf-8") as f:
+        json.dump(state, f, indent=2)
+
+
+def get_shloka(chapter: int | None = None, verse: int | None = None, order: int | None = None) -> dict:
+    dataset = load_dataset()
+    if order is not None:
+        for item in dataset:
+            if item["order"] == order:
+                return item
+        raise ValueError(f"Shloka order {order} not found")
+    if chapter is not None and verse is not None:
+        for item in dataset:
+            if item["chapter"] == chapter and item["verse"] == verse:
+                return item
+        raise ValueError(f"Shloka {chapter}.{verse} not found")
+    state = load_state()
+    next_order = state.get("next_order", 1)
+    for item in dataset:
+        if item["order"] == next_order:
+            return item
+    raise ValueError(f"No shloka found for next_order={next_order}")
+
+
+async def _edge_tts_save(text: str, out_path: Path, voice: str, rate: str, pitch: str) -> None:
+    communicate = edge_tts.Communicate(text, voice=voice, rate=rate, pitch=pitch)
+    await communicate.save(str(out_path))
+
+
+def synthesize_tts(text: str, out_path: Path, voice: str, rate: str, pitch: str, slow_fallback: bool = False) -> None:
+    try:
+        asyncio.run(_edge_tts_save(text, out_path, voice, rate, pitch))
+    except Exception as exc:
+        print(f"[TTS] edge-tts unavailable ({type(exc).__name__}), using gTTS fallback...")
+        raw_mp3 = out_path.with_suffix(".raw.mp3")
+        gTTS(text=text, lang="hi", slow=False).save(str(raw_mp3))
+        if slow_fallback:
+            subprocess.run(
+                ["ffmpeg", "-y", "-i", str(raw_mp3), "-filter:a", "atempo=0.92", str(out_path)],
+                check=True,
+                capture_output=True,
+            )
+            raw_mp3.unlink(missing_ok=True)
+        else:
+            raw_mp3.replace(out_path)
+
+
+def get_duration(media_path: Path) -> float:
+    cmd = [
+        "ffprobe", "-v", "error",
+        "-show_entries", "format=duration",
+        "-of", "default=noprint_wrappers=1:nokey=1",
+        str(media_path),
+    ]
+    res = subprocess.run(cmd, capture_output=True, text=True, check=True)
+    return float(res.stdout.strip())
+
+
+def _is_devanagari(ch: str) -> bool:
+    code = ord(ch)
+    return (0x0900 <= code <= 0x097F) or (0xA8E0 <= code <= 0xA8FF)
+
+
+def _split_runs(text: str) -> list[tuple[str, bool]]:
+    if not text:
+        return []
+    runs = []
+    cur = text[0]
+    cur_dev = _is_devanagari(cur)
+    for ch in text[1:]:
+        if ch == " ":
+            cur += ch
+            continue
+        ch_dev = _is_devanagari(ch)
+        if ch_dev == cur_dev:
+            cur += ch
+        else:
+            runs.append((cur, cur_dev))
+            cur = ch
+            cur_dev = ch_dev
+    runs.append((cur, cur_dev))
+    return runs
+
+
+def draw_mixed_centered(
+    draw: ImageDraw.ImageDraw,
+    text: str,
+    dev_font: ImageFont.FreeTypeFont,
+    latin_font: ImageFont.FreeTypeFont,
+    y: int,
+    fill: tuple,
+) -> tuple[int, int]:
+    runs = _split_runs(text)
+    total_w = 0
+    max_h = 0
+    widths = []
+    for seg, is_dev in runs:
+        f = dev_font if is_dev else latin_font
+        bbox = draw.textbbox((0, 0), seg, font=f)
+        w = bbox[2] - bbox[0]
+        h = bbox[3] - bbox[1]
+        widths.append(w)
+        total_w += w
+        max_h = max(max_h, h)
+
+    x = (WIDTH - total_w) // 2
+    for (seg, is_dev), w in zip(runs, widths):
+        f = dev_font if is_dev else latin_font
+        draw.text((x, y), seg, font=f, fill=fill)
+        x += w
+    return total_w, max_h
+
+
+def wrap_text(draw: ImageDraw.ImageDraw, text: str, font: ImageFont.FreeTypeFont, max_width: int) -> list[str]:
+    lines = []
+    for paragraph in text.split("\n"):
+        words = paragraph.split(" ")
+        current = ""
+        for word in words:
+            test = f"{current} {word}".strip()
+            bbox = draw.textbbox((0, 0), test, font=font)
+            if bbox[2] - bbox[0] <= max_width:
+                current = test
+            else:
+                if current:
+                    lines.append(current)
+                current = word
+        if current:
+            lines.append(current)
+    return lines
+
+
+def draw_centered_lines(
+    draw: ImageDraw.ImageDraw,
+    lines: list[str],
+    font: ImageFont.FreeTypeFont,
+    y_start: int,
+    line_spacing: int,
+    fill: tuple,
+) -> int:
+    y = y_start
+    for line in lines:
+        bbox = draw.textbbox((0, 0), line, font=font)
+        w = bbox[2] - bbox[0]
+        h = bbox[3] - bbox[1]
+        x = (WIDTH - w) // 2
+        draw.text((x, y), line, font=font, fill=fill)
+        y += h + line_spacing
+    return y
+
+
+def fit_text_block(
+    draw: ImageDraw.ImageDraw,
+    text: str,
+    font_path: str,
+    max_width: int,
+    max_height: int,
+    start_size: int,
+    min_size: int,
+    line_spacing_ratio: float = 0.45,
+) -> tuple[ImageFont.FreeTypeFont, list[str], int, int]:
+    for size in range(start_size, min_size - 1, -2):
+        font = ImageFont.truetype(font_path, size)
+        lines = wrap_text(draw, text, font, max_width)
+        spacing = max(10, int(size * line_spacing_ratio))
+        total_h = 0
+        for line in lines:
+            bbox = draw.textbbox((0, 0), line, font=font)
+            total_h += (bbox[3] - bbox[1]) + spacing
+        if total_h <= max_height:
+            return font, lines, spacing, total_h
+    font = ImageFont.truetype(font_path, min_size)
+    lines = wrap_text(draw, text, font, max_width)
+    spacing = max(8, int(min_size * line_spacing_ratio))
+    total_h = sum((draw.textbbox((0, 0), l, font=font)[3] - draw.textbbox((0, 0), l, font=font)[1]) + spacing for l in lines)
+    return font, lines, spacing, total_h
+
+
+def split_meaning_beats(text: str) -> list[str]:
+    """Split Hindi meaning into 2 punchy visual beats for higher Shorts retention."""
+    words = text.split()
+    if len(words) < 16:
+        return [text]
+
+    # Try splitting on sentence punctuation near the middle
+    parts = re.split(r"(?<=[।?!])\s+", text.strip())
+    if len(parts) >= 2:
+        mid = len(parts) // 2
+        b1 = " ".join(parts[:mid]).strip()
+        b2 = " ".join(parts[mid:]).strip()
+        if b1 and b2:
+            return [b1, b2]
+
+    # Fallback: split cleanly at midpoint word
+    mid_w = len(words) // 2
+    return [" ".join(words[:mid_w]), " ".join(words[mid_w:])]
+
+
+def create_overlay_base(shloka: dict) -> Image.Image:
+    """Create RGBA background with a transparent rounded window for the animated scene."""
+    bg_path = ASSETS_DIR / "short_bg.jpg"
+    img = Image.open(bg_path).convert("RGBA").resize((WIDTH, HEIGHT), Image.Resampling.LANCZOS)
+
+    # Punch transparent rounded cutout where the animated Ken Burns scene sits
+    alpha = img.getchannel("A")
+    alpha_draw = ImageDraw.Draw(alpha)
+    alpha_draw.rounded_rectangle(
+        [SCENE_X, SCENE_Y, SCENE_X + SCENE_W, SCENE_Y + SCENE_H],
+        radius=28,
+        fill=0,
+    )
+    img.putalpha(alpha)
+
+    draw = ImageDraw.Draw(img, "RGBA")
+    # Golden border around the scene cutout
+    draw.rounded_rectangle(
+        [SCENE_X, SCENE_Y, SCENE_X + SCENE_W, SCENE_Y + SCENE_H],
+        radius=28,
+        outline=GOLD_DIM,
+        width=3,
+    )
+
+    font_badge_dev = ImageFont.truetype(FONT_SANS_BOLD, 32)
+    font_badge_lat = ImageFont.truetype(FONT_LATIN_BOLD, 30)
+    font_ch_name = ImageFont.truetype(FONT_SANS_BOLD, 34)
+    font_footer_dev = ImageFont.truetype(FONT_SANS_REG, 30)
+    font_footer_lat = ImageFont.truetype(FONT_LATIN_REG, 28)
+
+    # Chapter & Verse Pill at top
+    badge_text = f"श्रीमद्भगवद्गीता  •  अध्याय {shloka['chapter']}, श्लोक {shloka['verse']}"
+    runs = _split_runs(badge_text)
+    bw = sum(
+        (draw.textbbox((0, 0), seg, font=font_badge_dev if is_dev else font_badge_lat)[2]
+         - draw.textbbox((0, 0), seg, font=font_badge_dev if is_dev else font_badge_lat)[0])
+        for seg, is_dev in runs
+    )
+    bh = 40
+    pad_x, pad_y = 38, 14
+    rx0 = (WIDTH - bw) // 2 - pad_x
+    ry0 = 155
+    rx1 = (WIDTH + bw) // 2 + pad_x
+    ry1 = ry0 + bh + pad_y * 2
+    draw.rounded_rectangle([rx0, ry0, rx1, ry1], radius=34, fill=(14, 20, 48, 235), outline=GOLD_DIM, width=2)
+    draw_mixed_centered(draw, badge_text, font_badge_dev, font_badge_lat, ry0 + pad_y - 2, GOLD)
+
+    # Chapter Name below badge
+    ch_name = shloka.get("chapter_name_hi", "")
+    if ch_name:
+        draw_centered_lines(draw, [ch_name], font_ch_name, ry1 + 14, 8, CREAM)
+
+    # Channel Watermark above bottom lotus
+    footer_text = f"{CHANNEL_NAME}  •  {CHANNEL_HANDLE}"
+    draw_mixed_centered(draw, footer_text, font_footer_dev, font_footer_lat, 1565, (212, 175, 55, 225))
+
+    return img
+
+
+def render_shloka_overlay(shloka: dict, out_path: Path) -> None:
+    img = create_overlay_base(shloka)
+    draw = ImageDraw.Draw(img, "RGBA")
+
+    font_hook = ImageFont.truetype(FONT_SANS_BOLD, 28)
+    font_label = ImageFont.truetype(FONT_SANS_BOLD, 34)
+    font_hint = ImageFont.truetype(FONT_SANS_REG, 27)
+
+    # Attention-grabbing Hook Pill overlapping top of text card
+    hook_text = "अनमोल गीता उपदेश — पूरा ज़रूर सुनें"
+    hbbox = draw.textbbox((0, 0), hook_text, font=font_hook)
+    hw = hbbox[2] - hbbox[0]
+    hx0 = (WIDTH - hw) // 2 - 28
+    draw.rounded_rectangle([hx0, 782, (WIDTH + hw) // 2 + 28, 830], radius=22, fill=(180, 72, 24, 245), outline=GOLD, width=2)
+    draw_centered_lines(draw, [hook_text], font_hook, 788, 0, WHITE)
+
+    card_rect = [75, 845, WIDTH - 75, 1525]
+    draw.rounded_rectangle(card_rect, radius=32, fill=CARD_BG, outline=CARD_BORDER, width=2)
+
+    draw_centered_lines(draw, ["॥ संस्कृत श्लोक ॥"], font_label, 880, 8, GOLD)
+    draw.line([(WIDTH // 2 - 140, 942), (WIDTH // 2 + 140, 942)], fill=GOLD_DIM, width=2)
+
+    font_shloka, lines, spacing, total_h = fit_text_block(
+        draw, shloka["sanskrit"], FONT_SERIF_BOLD, WIDTH - 210, 420, start_size=48, min_size=32, line_spacing_ratio=0.5
+    )
+    y_start = 978 + max(0, (420 - total_h) // 2)
+    draw_centered_lines(draw, lines, font_shloka, y_start, spacing, CREAM)
+
+    draw_centered_lines(draw, ["सरल हिंदी अर्थ आगे सुनें..."], font_hint, 1455, 8, (245, 199, 107, 200))
+    img.save(out_path)
+
+
+def render_meaning_overlay(shloka: dict, text_chunk: str, beat_idx: int, total_beats: int, out_path: Path) -> None:
+    img = create_overlay_base(shloka)
+    draw = ImageDraw.Draw(img, "RGBA")
+
+    font_label = ImageFont.truetype(FONT_SANS_BOLD, 34)
+    font_cta = ImageFont.truetype(FONT_SANS_REG, 26)
+    font_cta_lat = ImageFont.truetype(FONT_LATIN_REG, 24)
+
+    card_rect = [75, 845, WIDTH - 75, 1525]
+    draw.rounded_rectangle(card_rect, radius=32, fill=CARD_BG, outline=CARD_BORDER, width=2)
+
+    label = "॥ सरल हिंदी भावार्थ ॥" if total_beats == 1 else f"॥ सरल हिंदी भावार्थ ({beat_idx}/{total_beats}) ॥"
+    draw_mixed_centered(draw, label, font_label, ImageFont.truetype(FONT_LATIN_BOLD, 30), 880, GOLD)
+    draw.line([(WIDTH // 2 - 160, 942), (WIDTH // 2 + 160, 942)], fill=GOLD_DIM, width=2)
+
+    font_meaning, lines, spacing, total_h = fit_text_block(
+        draw, text_chunk, FONT_SANS_BOLD, WIDTH - 200, 440, start_size=42, min_size=28, line_spacing_ratio=0.45
+    )
+    y_start = 975 + max(0, (430 - total_h) // 2)
+    draw_centered_lines(draw, lines, font_meaning, y_start, spacing, WHITE)
+
+    cta_text = "हर दिन एक गीता श्लोक के लिए Subscribe करें" if beat_idx == total_beats else "अंतिम सार आगे देखें..."
+    draw_mixed_centered(draw, cta_text, font_cta, font_cta_lat, 1455, (248, 241, 228, 215))
+    img.save(out_path)
+
+
+def build_video(shloka: dict, voice: str = "hi-IN-MadhurNeural") -> Path:
+    OUTPUT_DIR.mkdir(parents=True, exist_ok=True)
+    order = shloka["order"]
+    ch, vs = shloka["chapter"], shloka["verse"]
+    out_mp4 = OUTPUT_DIR / f"{order:03d}_gita_{ch}_{vs}.mp4"
+
+    scene_file = THEME_IMAGE_MAP.get(shloka.get("theme", "kurukshetra_chariot"), "kurukshetra_chariot.jpg")
+    scene_path = SCENES_DIR / scene_file
+
+    beats = split_meaning_beats(shloka["hindi_meaning"])
+
+    with tempfile.TemporaryDirectory() as tmp:
+        tmp_dir = Path(tmp)
+        shloka_audio = tmp_dir / "shloka.mp3"
+        meaning_audios = [tmp_dir / f"meaning_{i}.mp3" for i in range(len(beats))]
+
+        # Tight, natural pacing for high Shorts retention
+        synthesize_tts(shloka["sanskrit_tts"], shloka_audio, voice, rate="-10%", pitch="-3Hz", slow_fallback=True)
+        for i, beat_text in enumerate(beats):
+            synthesize_tts(beat_text, meaning_audios[i], voice, rate="+2%", pitch="-2Hz", slow_fallback=False)
+
+        d_shloka = get_duration(shloka_audio)
+        d_beats = [get_duration(p) for p in meaning_audios]
+
+        gap = 0.35
+        tail = 0.45
+        seg_durations = [d_shloka + gap]
+        for idx, db in enumerate(d_beats):
+            seg_durations.append(db + (tail if idx == len(d_beats) - 1 else 0.15))
+
+        total_dur = sum(seg_durations)
+        total_frames = int(total_dur * 30) + 15
+
+        # Render RGBA overlays
+        overlay_paths = [tmp_dir / "overlay_0.png"]
+        render_shloka_overlay(shloka, overlay_paths[0])
+        for i, beat_text in enumerate(beats):
+            op = tmp_dir / f"overlay_{i + 1}.png"
+            render_meaning_overlay(shloka, beat_text, i + 1, len(beats), op)
+            overlay_paths.append(op)
+
+        # Build ffmpeg filter graph:
+        # Input 0: scene image -> smooth Ken Burns zoompan inside 920x490
+        # Inputs 1..N: RGBA overlays concatenated with xfade
+        # Inputs N+1..M: TTS audio segments concatenated + soft harmonic drone
+        inputs = ["-i", str(scene_path)]
+        for idx, op in enumerate(overlay_paths):
+            dur = seg_durations[idx] + (0.4 if idx < len(overlay_paths) - 1 else 0.2)
+            inputs.extend(["-loop", "1", "-t", f"{dur:.2f}", "-i", str(op)])
+        inputs.extend(["-i", str(shloka_audio)])
+        for ma in meaning_audios:
+            inputs.extend(["-i", str(ma)])
+
+        n_ov = len(overlay_paths)
+        ov_chain = []
+        # Chain overlays with 0.35s fade transitions
+        for idx in range(n_ov):
+            ov_chain.append(f"[{idx + 1}:v]format=rgba,fps=30[ov{idx}]")
+
+        prev = "[ov0]"
+        cum_t = seg_durations[0]
+        fade_d = 0.35
+        for idx in range(1, n_ov):
+            out_lbl = f"[ovm{idx}]"
+            offset = max(0.1, cum_t - fade_d)
+            ov_chain.append(f"{prev}[ov{idx}]xfade=transition=fade:duration={fade_d}:offset={offset:.2f}{out_lbl}")
+            prev = out_lbl
+            cum_t += seg_durations[idx]
+
+        # Audio concat
+        audio_start_idx = 1 + n_ov
+        audio_labels = []
+        audio_filters = []
+        audio_filters.append(f"[{audio_start_idx}:a]adelay=150|150,apad=pad_dur={gap}[a0]")
+        audio_labels.append("[a0]")
+        for i in range(len(meaning_audios)):
+            pad_d = tail if i == len(meaning_audios) - 1 else 0.15
+            audio_filters.append(f"[{audio_start_idx + 1 + i}:a]apad=pad_dur={pad_d}[a{i + 1}]")
+            audio_labels.append(f"[a{i + 1}]")
+
+        audio_concat = "".join(audio_labels) + f"concat=n={len(audio_labels)}:v=0:a=1[voice]"
+
+        # Animated golden progress bar at bottom of card (x=105..975, y=1510, h=6)
+        bar_w = 870
+        filter_complex = ";".join([
+            f"[0:v]scale=1840:980,zoompan=z='min(zoom+0.00018,1.08)':x='iw/2-(iw/zoom/2)':y='ih/2-(ih/zoom/2)':d={total_frames}:s={SCENE_W}x{SCENE_H}:fps=30[scene]",
+            f"color=c=0x080D1E:s={WIDTH}x{HEIGHT}:r=30:d={total_dur:.2f}[canvas]",
+            f"[canvas][scene]overlay={SCENE_X}:{SCENE_Y}:shortest=1[bgscene]",
+            *ov_chain,
+            f"[bgscene]{prev}overlay=0:0:shortest=1[withov]",
+            f"[withov]drawbox=x=105:y=1510:w='min({bar_w},{bar_w}*t/{total_dur:.2f})':h=6:color=0xF5C76B@0.9:t=fill[vout]",
+            *audio_filters,
+            audio_concat,
+            f"sine=frequency=130.81:sample_rate=44100:duration={total_dur:.2f},volume=0.022[d1]",
+            f"sine=frequency=196.00:sample_rate=44100:duration={total_dur:.2f},volume=0.013[d2]",
+            f"[d1][d2]amix=inputs=2:duration=longest,afade=t=in:st=0:d=0.6,afade=t=out:st={max(0.5, total_dur - 0.8):.2f}:d=0.8[drone]",
+            f"[voice][drone]amix=inputs=2:duration=first:normalize=0[aout]",
+        ])
+
+        cmd = [
+            "ffmpeg", "-y",
+            *inputs,
+            "-filter_complex", filter_complex,
+            "-map", "[vout]", "-map", "[aout]",
+            "-c:v", "libx264", "-preset", "medium", "-crf", "20", "-pix_fmt", "yuv420p",
+            "-c:a", "aac", "-b:a", "192k", "-t", f"{total_dur:.2f}",
+            str(out_mp4),
+        ]
+        subprocess.run(cmd, check=True, capture_output=True)
+
+    return out_mp4
+
+
+def main():
+    parser = argparse.ArgumentParser(description="Generate a Bhagavad Gita YouTube Short.")
+    parser.add_argument("--chapter", type=int, default=None, help="Bhagavad Gita chapter number")
+    parser.add_argument("--verse", type=int, default=None, help="Bhagavad Gita verse number")
+    parser.add_argument("--order", type=int, default=None, help="Sequential order (1..701)")
+    parser.add_argument("--advance", action="store_true", help="Advance state.json to the next shloka after generation")
+    parser.add_argument("--voice", type=str, default="hi-IN-MadhurNeural", help="edge-tts Hindi voice")
+    args = parser.parse_args()
+
+    shloka = get_shloka(chapter=args.chapter, verse=args.verse, order=args.order)
+    out = build_video(shloka, args.voice)
+    print(f"Generated [{shloka['order']}/701] Ch.{shloka['chapter']}.{shloka['verse']}: {out}")
+
+    if args.advance:
+        state = load_state()
+        completed = state.get("completed_orders", [])
+        if shloka["order"] not in completed:
+            completed.append(shloka["order"])
+        state["completed_orders"] = completed
+        state["next_order"] = shloka["order"] + 1
+        save_state(state)
+        print(f"State updated: next_order={state['next_order']}")
+
+
+if __name__ == "__main__":
+    main()
