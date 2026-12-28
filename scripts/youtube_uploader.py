@@ -15,7 +15,17 @@ from googleapiclient.http import MediaFileUpload
 
 ROOT_DIR = Path(__file__).resolve().parent.parent
 TOKEN_FILE = ROOT_DIR / "token.json"
-SCOPES = ["https://www.googleapis.com/auth/youtube.upload"]
+SCOPES = [
+    "https://www.googleapis.com/auth/youtube",
+    "https://www.googleapis.com/auth/youtube.upload",
+]
+
+ALL_SHLOKAS_PLAYLIST_ID = "PLAsI0Ni1d-gw"
+CHAPTER_PLAYLIST_GROUPS = (
+    (1, 6, "PLH7trSPcfb4E"),
+    (7, 12, "PLcC4YR0SNBTk"),
+    (13, 18, "PLEnNhmcETyRA"),
+)
 
 
 def get_credentials() -> Credentials:
@@ -49,7 +59,57 @@ def get_credentials() -> Credentials:
     )
 
 
-def upload_short(video_path: Path, metadata: dict, privacy_status: str = "public") -> str:
+def set_thumbnail(youtube, video_id: str, thumb_path: Path) -> bool:
+    """Upload a custom JPEG thumbnail for the video (non-fatal if channel is unverified)."""
+    if not thumb_path.exists():
+        return False
+    try:
+        media = MediaFileUpload(str(thumb_path), mimetype="image/jpeg")
+        youtube.thumbnails().set(videoId=video_id, media_body=media).execute()
+        print(f"Thumbnail uploaded: {thumb_path.name}")
+        return True
+    except Exception as exc:
+        print(f"Warning: Thumbnail upload skipped ({exc})")
+        return False
+
+
+def add_to_playlists(youtube, video_id: str, chapter: int) -> list[str]:
+    """Add the uploaded Short to the All-Shlokas and chapter-group playlists."""
+    target_ids = [ALL_SHLOKAS_PLAYLIST_ID]
+    for start_ch, end_ch, pid in CHAPTER_PLAYLIST_GROUPS:
+        if start_ch <= chapter <= end_ch:
+            target_ids.append(pid)
+            break
+
+    added = []
+    for pid in target_ids:
+        try:
+            youtube.playlistItems().insert(
+                part="snippet",
+                body={
+                    "snippet": {
+                        "playlistId": pid,
+                        "resourceId": {
+                            "kind": "youtube#video",
+                            "videoId": video_id,
+                        },
+                    }
+                },
+            ).execute()
+            added.append(pid)
+            print(f"Added to playlist: {pid}")
+        except Exception as exc:
+            print(f"Warning: Playlist insert skipped for {pid} ({exc})")
+    return added
+
+
+def upload_short(
+    video_path: Path,
+    metadata: dict,
+    privacy_status: str = "public",
+    thumb_path: Path | None = None,
+    chapter: int | None = None,
+) -> str:
     creds = get_credentials()
     youtube = build("youtube", "v3", credentials=creds)
 
@@ -79,4 +139,10 @@ def upload_short(video_path: Path, metadata: dict, privacy_status: str = "public
 
     video_id = response["id"]
     print(f"Uploaded successfully: https://youtube.com/shorts/{video_id}")
+
+    if thumb_path is not None:
+        set_thumbnail(youtube, video_id, thumb_path)
+    if chapter is not None:
+        add_to_playlists(youtube, video_id, chapter)
+
     return video_id

@@ -10,6 +10,7 @@ End-to-End Bhagavad Gita Shorts Automation Pipeline:
 
 import argparse
 import json
+import subprocess
 from datetime import datetime, timezone
 from pathlib import Path
 
@@ -29,6 +30,20 @@ def append_log(entry: dict) -> None:
     UPLOAD_LOG.write_text(json.dumps(logs, ensure_ascii=False, indent=2), encoding="utf-8")
 
 
+def extract_thumbnail(video_path: Path) -> Path:
+    """Extract a high-quality JPEG thumbnail frame from the generated Short."""
+    thumb_path = video_path.with_suffix(".jpg")
+    subprocess.run(
+        [
+            "ffmpeg", "-y", "-ss", "2.5", "-i", str(video_path),
+            "-vframes", "1", "-q:v", "2", str(thumb_path),
+        ],
+        check=True,
+        capture_output=True,
+    )
+    return thumb_path
+
+
 def main():
     parser = argparse.ArgumentParser(description="Run sequential Bhagavad Gita Short generation & upload.")
     parser.add_argument("--order", type=int, default=None, help="Override sequential order (1..701)")
@@ -41,9 +56,11 @@ def main():
     print(f"Processing [{shloka['order']}/701] Chapter {shloka['chapter']}, Verse {shloka['verse']}...")
 
     video_path = build_video(shloka, voice=args.voice)
+    thumb_path = extract_thumbnail(video_path)
     metadata = build_metadata(shloka)
 
     print(f"Video ready: {video_path}")
+    print(f"Thumbnail ready: {thumb_path}")
     print(f"SEO Title: {metadata['title']}")
 
     if args.dry_run:
@@ -51,7 +68,13 @@ def main():
         print("Description preview:\n" + metadata["description"])
         return
 
-    video_id = upload_short(video_path, metadata, privacy_status=args.privacy)
+    video_id = upload_short(
+        video_path,
+        metadata,
+        privacy_status=args.privacy,
+        thumb_path=thumb_path,
+        chapter=shloka["chapter"],
+    )
 
     state = load_state()
     completed = state.get("completed_orders", [])
