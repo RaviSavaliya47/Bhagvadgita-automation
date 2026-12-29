@@ -5,6 +5,7 @@ from __future__ import annotations
 import math
 import random
 import subprocess
+import wave
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -15,6 +16,73 @@ WIDTH, HEIGHT = 1080, 1920
 FPS = 30
 SCENE_W, SCENE_H = 920, 490
 SCENE_X, SCENE_Y = (WIDTH - SCENE_W) // 2, 315
+
+
+def compute_speech_envelope(
+    voice_wav_path: Path,
+    total_frames: int,
+    fps: int = FPS,
+) -> tuple[np.ndarray, np.ndarray]:
+    """
+    Analyze voice-only WAV to detect active speech vs pauses at frame resolution.
+    Returns:
+      - speech_gate: bool[total_frames] (True while speaking, False during pauses >= 0.17s)
+      - quill_vis: float32[total_frames] in [0.0, 1.0] with smooth entrance/exit easing
+    """
+    with wave.open(str(voice_wav_path), "rb") as wf:
+        n_ch = wf.getnchannels()
+        sampwidth = wf.getsampwidth()
+        sr = wf.getframerate()
+        raw = wf.readframes(wf.getnframes())
+
+    if sampwidth == 2:
+        samples = np.frombuffer(raw, dtype=np.int16).astype(np.float32)
+    else:
+        samples = np.frombuffer(raw, dtype=np.uint8).astype(np.float32) - 128.0
+    if n_ch > 1:
+        samples = samples.reshape(-1, n_ch).mean(axis=1)
+
+    spf = max(1, int(round(sr / fps)))
+    rms = np.zeros(total_frames, dtype=np.float32)
+    for f in range(total_frames):
+        s0 = f * spf
+        s1 = min(len(samples), s0 + spf)
+        if s1 > s0:
+            chunk = samples[s0:s1]
+            rms[f] = float(np.sqrt(np.mean(chunk * chunk)))
+
+    peak = float(np.percentile(rms, 98)) if total_frames > 0 else 0.0
+    thresh = max(120.0, peak * 0.045)
+    raw_active = rms > thresh
+
+    # Bridge brief inter-syllable dips < 5 frames (~0.17s); treat >= 5 frames as real pause
+    speech_gate = raw_active.copy()
+    n = len(speech_gate)
+    i = 0
+    while i < n:
+        if not speech_gate[i]:
+            j = i
+            while j < n and not speech_gate[j]:
+                j += 1
+            if i > 0 and j < n and (j - i) < 5:
+                speech_gate[i:j] = True
+            i = j
+        else:
+            i += 1
+
+    # Smooth entrance (5 frames ~0.17s) and smooth exit (7 frames ~0.23s)
+    quill_vis = np.zeros(total_frames, dtype=np.float32)
+    vis = 0.0
+    enter_step = 1.0 / 5.0
+    exit_step = 1.0 / 7.0
+    for f in range(total_frames):
+        if speech_gate[f]:
+            vis = min(1.0, vis + enter_step)
+        else:
+            vis = max(0.0, vis - exit_step)
+        quill_vis[f] = vis
+
+    return speech_gate, quill_vis
 
 
 @dataclass
@@ -174,7 +242,8 @@ def detect_text_lines(text_rgba: Image.Image, y_min: int, y_max: int) -> list[tu
 def _composite_quill_and_text(
     stage: QuillStage,
     scene_rgb: np.ndarray,
-    progress: float,
+    write_p: float,
+    quill_vis: float,
     t_sec: float,
     quill_arr: np.ndarray,
     quill_tip: tuple[int, int],
@@ -183,12 +252,11 @@ def _composite_quill_and_text(
     progress_rgb: tuple[int, int, int],
     total_progress: float,
 ) -> np.ndarray:
-    """Render one RGB24 frame for a given stage and writing progress [0..1]."""
+    """Render one RGB24 frame with speech-synced quill entrance/exit animation."""
     frame = np.array(stage.bg_rgba, dtype=np.uint8)
 
     # Insert animated scene inside cutout when visible
     if stage.show_scene:
-        # bg_rgba has alpha=0 inside cutout
         cut_alpha = frame[SCENE_Y:SCENE_Y + SCENE_H, SCENE_X:SCENE_X + SCENE_W, 3:4].astype(np.float32) / 255.0
         bg_slice = frame[SCENE_Y:SCENE_Y + SCENE_H, SCENE_X:SCENE_X + SCENE_W, :3].astype(np.float32)
         blended = bg_slice * cut_alpha + scene_rgb.astype(np.float32) * (1.0 - cut_alpha)
@@ -199,7 +267,7 @@ def _composite_quill_and_text(
     # Progressive feathered ink reveal + synchronized quill tip
     text_arr = np.asarray(stage.text_rgba, dtype=np.float32)
     lines = stage.lines
-    write_p = min(1.0, max(0.0, progress / 0.80))  # 80% writing, 20% readable hold
+    write_p = min(1.0, max(0.0, write_p))
 
     tip_x, tip_y = None, None
     if lines:
@@ -220,7 +288,6 @@ def _composite_quill_and_text(
                 cur_x = int(x0 + frac * ln)
                 if cur_x > x0:
                     mask[y_pad_top:y_pad_bot, max(0, x0 - 12):cur_x] = 1.0
-                # Soft 28px feather edge for smooth ink flow
                 f_end = min(WIDTH, cur_x + 28)
                 if f_end > cur_x:
                     ramp = np.linspace(1.0, 0.0, f_end - cur_x, dtype=np.float32)[None, :]
@@ -233,7 +300,6 @@ def _composite_quill_and_text(
             acc += ln
 
         if write_p >= 1.0:
-            # Reveal everything cleanly during hold; keep pen resting gracefully at end
             mask[:, :] = 1.0
             ly0, ly1, lx0, lx1 = lines[-1]
             tip_x = min(WIDTH - 40, lx1 + 14)
@@ -255,26 +321,29 @@ def _composite_quill_and_text(
                 255,
             )
 
-    # Golden ink-flow glow + Peacock Feather Quill Pen at tip
-    if tip_x is not None and tip_y is not None:
-        # Radial glow
+    # Golden ink-flow glow + Peacock Feather Quill Pen (only visible when speech is active)
+    if quill_vis > 0.01 and tip_x is not None and tip_y is not None:
+        # Smoothstep ease for graceful entrance (drop-in) & exit (lift-away)
+        ease = quill_vis * quill_vis * (3.0 - 2.0 * quill_vis)
+        anim_x = tip_x + int(18.0 * (1.0 - ease))
+        anim_y = tip_y - int(30.0 * (1.0 - ease))
+
         gh, gw = glow_arr.shape[:2]
-        gx0, gy0 = tip_x - gw // 2, tip_y - gh // 2
+        gx0, gy0 = anim_x - gw // 2, anim_y - gh // 2
         sx0, sy0 = max(0, gx0), max(0, gy0)
         sx1, sy1 = min(WIDTH, gx0 + gw), min(HEIGHT, gy0 + gh)
         if sx1 > sx0 and sy1 > sy0:
             gs = glow_arr[sy0 - gy0:sy1 - gy0, sx0 - gx0:sx1 - gx0]
-            ga = (gs[:, :, 3:4] / 255.0) * (0.85 if write_p < 1.0 else 0.40)
+            ga = (gs[:, :, 3:4] / 255.0) * (0.85 if write_p < 1.0 else 0.40) * ease
             rgb[sy0:sy1, sx0:sx1] = rgb[sy0:sy1, sx0:sx1] * (1.0 - ga) + gs[:, :, :3] * ga
 
-        # Quill sprite
         qh, qw = quill_arr.shape[:2]
-        qx0, qy0 = tip_x - quill_tip[0], tip_y - quill_tip[1]
+        qx0, qy0 = anim_x - quill_tip[0], anim_y - quill_tip[1]
         dx0, dy0 = max(0, qx0), max(0, qy0)
         dx1, dy1 = min(WIDTH, qx0 + qw), min(HEIGHT, qy0 + qh)
         if dx1 > dx0 and dy1 > dy0:
             qs = quill_arr[dy0 - qy0:dy1 - qy0, dx0 - qx0:dx1 - qx0]
-            qa = qs[:, :, 3:4] / 255.0
+            qa = (qs[:, :, 3:4] / 255.0) * ease
             rgb[dy0:dy1, dx0:dx1] = rgb[dy0:dy1, dx0:dx1] * (1.0 - qa) + qs[:, :, :3] * qa
 
     # Thin golden progress bar at bottom
@@ -293,8 +362,9 @@ def render_quill_video(
     ffmpeg_bin: str,
     progress_rgb: tuple[int, int, int],
     motion_mode: int = 0,
+    voice_audio_path: Path | None = None,
 ) -> Path:
-    """Stream animated 30fps RGB24 frames to FFmpeg with smooth stage crossfades."""
+    """Stream animated 30fps RGB24 frames to FFmpeg with speech-synced quill animations."""
     quill_img, quill_tip = build_peacock_quill_sprite()
     quill_arr = np.asarray(quill_img, dtype=np.float32)
     glow_arr = np.asarray(build_glow_sprite(), dtype=np.float32)
@@ -309,9 +379,13 @@ def render_quill_video(
         for _ in range(28)
     ]
 
-    total_dur = sum(s.duration for s in stages)
-    total_frames = max(1, int(round(total_dur * FPS)))
-    fade_frames = int(0.35 * FPS)
+    stage_frame_counts = [max(1, int(round(s.duration * FPS))) for s in stages]
+    total_frames = sum(stage_frame_counts)
+    total_dur = total_frames / float(FPS)
+    fade_frames = int(0.30 * FPS)
+
+    env_path = voice_audio_path if (voice_audio_path and voice_audio_path.exists()) else audio_path
+    speech_gate, quill_vis_arr = compute_speech_envelope(env_path, total_frames, FPS)
 
     cmd = [
         ffmpeg_bin, "-y",
@@ -319,7 +393,7 @@ def render_quill_video(
         "-i", "-",
         "-i", str(audio_path),
         "-c:v", "libx264", "-preset", "medium", "-crf", "20", "-pix_fmt", "yuv420p",
-        "-c:a", "aac", "-b:a", "192k", "-t", f"{total_dur:.2f}",
+        "-c:a", "aac", "-b:a", "192k", "-t", f"{total_dur:.3f}",
         str(out_mp4),
     ]
     proc = subprocess.Popen(cmd, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
@@ -343,15 +417,23 @@ def render_quill_video(
     frame_idx = 0
     prev_end_frame: np.ndarray | None = None
 
-    for s_idx, stage in enumerate(stages):
-        n_frames = max(1, int(round(stage.duration * FPS)))
+    for s_idx, (stage, n_frames) in enumerate(zip(stages, stage_frame_counts)):
+        stage_gate = speech_gate[frame_idx:frame_idx + n_frames]
+        total_active = max(1, int(np.sum(stage_gate)))
+        active_so_far = 0
+
         for lf in range(n_frames):
+            if stage_gate[lf]:
+                active_so_far += 1
+            write_p = active_so_far / float(total_active)
+            q_vis = float(quill_vis_arr[frame_idx])
             t_sec = frame_idx / FPS
             scene_rgb = get_scene_crop(frame_idx)
             cur_rgb = _composite_quill_and_text(
                 stage=stage,
                 scene_rgb=scene_rgb,
-                progress=lf / max(1, n_frames - 1),
+                write_p=write_p,
+                quill_vis=q_vis,
                 t_sec=t_sec,
                 quill_arr=quill_arr,
                 quill_tip=quill_tip,

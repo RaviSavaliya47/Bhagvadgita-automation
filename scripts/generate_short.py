@@ -360,48 +360,29 @@ async def _edge_tts_save(text: str, out_path: Path, voice: str, rate: str, pitch
 
 
 def synthesize_tts(text: str, out_path: Path, voice: str, rate: str, pitch: str, slow_fallback: bool = False) -> None:
+    import random
     import time
+
+    # Enforce male voice only (hi-IN-MadhurNeural); never fall back to female gTTS
+    if not voice or "Swara" in voice:
+        voice = "hi-IN-MadhurNeural"
+
     last_exc: Exception | None = None
-    for attempt in range(3):
+    for attempt in range(6):
         try:
             asyncio.run(_edge_tts_save(text, out_path, voice, rate, pitch))
+            time.sleep(0.35)  # avoid WebSocket burst throttling
             return
         except Exception as exc:
             last_exc = exc
-            if attempt < 2:
-                time.sleep(0.8 * (attempt + 1))
+            if attempt < 5:
+                delay = (0.7 * (1.6 ** attempt)) + random.uniform(0.1, 0.4)
+                print(f"[TTS] Retry {attempt + 1}/5 after {type(exc).__name__} ({delay:.1f}s)...")
+                time.sleep(delay)
 
-    exc = last_exc or RuntimeError("edge-tts failed")
-    try:
-        raise exc
-    except Exception as exc:
-        if gTTS is None:
-            import wave
-            print(f"[TTS] edge-tts unavailable ({type(exc).__name__}) and gTTS not installed; using silent fallback...")
-            est = max(4.0, min(10.0, len(text.split()) * 0.45))
-            wav_tmp = out_path.with_suffix(".wav")
-            with wave.open(str(wav_tmp), "wb") as wf:
-                wf.setnchannels(1)
-                wf.setsampwidth(2)
-                wf.setframerate(24000)
-                wf.writeframes(b"\x00\x00" * int(est * 24000))
-            subprocess.run([_resolve_ffmpeg(), "-y", "-i", str(wav_tmp), str(out_path)], check=True, capture_output=True)
-            wav_tmp.unlink(missing_ok=True)
-            return
-        print(f"[TTS] edge-tts unavailable ({type(exc).__name__}), using gTTS fallback...")
-        raw_mp3 = out_path.with_suffix(".raw.mp3")
-        gTTS(text=text, lang="hi", slow=False).save(str(raw_mp3))
-        tempo = "0.96" if slow_fallback else "1.02"
-        subprocess.run(
-            [
-                _resolve_ffmpeg(), "-y", "-i", str(raw_mp3),
-                "-filter:a", f"asetrate=24000*0.90,aresample=24000,atempo={tempo}",
-                str(out_path),
-            ],
-            check=True,
-            capture_output=True,
-        )
-        raw_mp3.unlink(missing_ok=True)
+    raise RuntimeError(
+        f"Failed to synthesize male voice ({voice}) after 6 attempts: {last_exc}"
+    )
 
 
 def _resolve_ffmpeg() -> str:
@@ -1240,12 +1221,12 @@ def build_video(shloka: dict, voice: str = "hi-IN-MadhurNeural") -> Path:
         if pre_hook and Path(pre_hook).exists():
             shutil.copy2(pre_hook, hook_audio)
         else:
-            synthesize_tts(hook_question, hook_audio, voice, rate="-6%", pitch="-6Hz", slow_fallback=False)
+            synthesize_tts(hook_question, hook_audio, voice, rate="-6%", pitch="-8Hz", slow_fallback=False)
 
-        synthesize_tts(shloka["sanskrit_tts"], shloka_audio, voice, rate="-12%", pitch="-7Hz", slow_fallback=True)
+        synthesize_tts(shloka["sanskrit_tts"], shloka_audio, voice, rate="-12%", pitch="-9Hz", slow_fallback=True)
         for i, beat_text in enumerate(beats):
-            synthesize_tts(beat_text, meaning_audios[i], voice, rate="-7%", pitch="-6Hz", slow_fallback=False)
-        synthesize_tts(f"जीवन सार: {saar_text}", saar_audio, voice, rate="-8%", pitch="-6Hz", slow_fallback=False)
+            synthesize_tts(beat_text, meaning_audios[i], voice, rate="-7%", pitch="-8Hz", slow_fallback=False)
+        synthesize_tts(f"जीवन सार: {saar_text}", saar_audio, voice, rate="-8%", pitch="-8Hz", slow_fallback=False)
 
         d_hook_speech = get_duration(hook_audio)
         d_shloka_speech = get_duration(shloka_audio)
@@ -1321,12 +1302,12 @@ def build_video(shloka: dict, voice: str = "hi-IN-MadhurNeural") -> Path:
             audio_labels.append(f"[a{i}]")
 
         audio_concat = "".join(audio_labels) + f"concat=n={len(audio_labels)}:v=0:a=1[voice_raw]"
-        # Subtle warm chest resonance + clear presence + gentle ancient ashram hall warmth
+        # Warm chest resonance + clear presence + gentle ancient ashram hall warmth
         voice_master = (
-            "[voice_raw]equalizer=f=140:t=q:w=1.2:g=3.0,"
-            "equalizer=f=280:t=q:w=1.5:g=1.5,"
-            "equalizer=f=3200:t=q:w=1.5:g=1.5,"
-            "aecho=0.8:0.88:28:0.10[voice]"
+            "[voice_raw]equalizer=f=125:t=q:w=1.2:g=3.5,"
+            "equalizer=f=260:t=q:w=1.5:g=2.0,"
+            "equalizer=f=3000:t=q:w=1.5:g=1.5,"
+            "aecho=0.8:0.88:28:0.10,asplit=2[voice][voice_env]"
         )
         audio_fc = ";".join([
             *audio_filters,
@@ -1338,8 +1319,13 @@ def build_video(shloka: dict, voice: str = "hi-IN-MadhurNeural") -> Path:
             "[voice][drone]amix=inputs=2:duration=first:normalize=0[aout]",
         ])
         mixed_audio = tmp_dir / "mixed_audio.wav"
+        voice_only = tmp_dir / "voice_only.wav"
         subprocess.run(
-            [_resolve_ffmpeg(), "-y", *audio_inputs, "-filter_complex", audio_fc, "-map", "[aout]", "-t", f"{total_dur:.3f}", str(mixed_audio)],
+            [
+                _resolve_ffmpeg(), "-y", *audio_inputs, "-filter_complex", audio_fc,
+                "-map", "[aout]", "-t", f"{total_dur:.3f}", str(mixed_audio),
+                "-map", "[voice_env]", "-ac", "1", "-ar", "24000", "-t", f"{total_dur:.3f}", str(voice_only),
+            ],
             check=True,
             capture_output=True,
         )
@@ -1354,6 +1340,7 @@ def build_video(shloka: dict, voice: str = "hi-IN-MadhurNeural") -> Path:
             ffmpeg_bin=_resolve_ffmpeg(),
             progress_rgb=prog_rgb,
             motion_mode=order % 3,
+            voice_audio_path=voice_only,
         )
 
     return out_mp4
