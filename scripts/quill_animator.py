@@ -27,11 +27,24 @@ class QuillStage:
     show_scene: bool = True
 
 
+QUILL_ASSET = Path(__file__).resolve().parent.parent / "assets" / "branding" / "peacock_quill.png"
+
+
 def build_peacock_quill_sprite() -> tuple[Image.Image, tuple[int, int]]:
     """
-    Create a detailed Peacock Feather Quill Pen RGBA sprite.
-    Returns (sprite_image, (tip_x, tip_y)) where (tip_x, tip_y) is the nib point.
+    Load the real Peacock Feather Quill Pen RGBA sprite (with procedural fallback).
+    Returns (sprite_image, (tip_x, tip_y)) where (tip_x, tip_y) is the exact nib point.
     """
+    if QUILL_ASSET.exists():
+        img = Image.open(QUILL_ASSET).convert("RGBA")
+        alpha = np.asarray(img)[:, :, 3]
+        rows = np.where(np.any(alpha > 40, axis=1))[0]
+        if len(rows) > 0:
+            tip_y = int(rows[-1])
+            cols = np.where(alpha[tip_y] > 40)[0]
+            tip_x = int(np.mean(cols)) if len(cols) > 0 else img.width // 2
+            return img, (tip_x, tip_y)
+
     size = 340
     img = Image.new("RGBA", (size, size), (0, 0, 0, 0))
     draw = ImageDraw.Draw(img, "RGBA")
