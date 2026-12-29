@@ -10,6 +10,7 @@ Generates a 1080x1920 (9:16) Short in continuous sequential order (1.1 -> 18.78)
 
 import argparse
 import asyncio
+import html
 import json
 import re
 import shutil
@@ -22,7 +23,7 @@ try:
     from gtts import gTTS
 except ImportError:
     gTTS = None
-from PIL import Image, ImageDraw, ImageFont
+from PIL import Image, ImageDraw, ImageFont, features
 
 ROOT_DIR = Path(__file__).resolve().parent.parent
 ASSETS_DIR = ROOT_DIR / "assets" / "branding"
@@ -505,6 +506,191 @@ def split_meaning_beats(text: str) -> list[str]:
     return [" ".join(words[:mid_w]), " ".join(words[mid_w:])]
 
 
+def _rgba_css(c: tuple[int, ...]) -> str:
+    if len(c) == 4:
+        return f"rgba({c[0]},{c[1]},{c[2]},{c[3]/255:.3f})"
+    return f"rgb({c[0]},{c[1]},{c[2]})"
+
+
+def _find_headless_browser() -> str | None:
+    for name in ("google-chrome", "chromium", "chromium-browser", "msedge", "chrome"):
+        found = shutil.which(name)
+        if found:
+            return found
+    for candidate in (
+        r"C:\Program Files\Google\Chrome\Application\chrome.exe",
+        r"C:\Program Files (x86)\Microsoft\Edge\Application\msedge.exe",
+        r"C:\Program Files\Microsoft\Edge\Application\msedge.exe",
+    ):
+        if Path(candidate).exists():
+            return candidate
+    return None
+
+
+def _render_html_text_layer(
+    shloka: dict,
+    style: dict,
+    out_path: Path,
+    mode: str,
+    text_chunk: str = "",
+    beat_idx: int = 1,
+    total_beats: int = 1,
+) -> bool:
+    """Render properly shaped Devanagari text, badges, and card on a transparent 1080x1920 layer."""
+    browser = _find_headless_browser()
+    if not browser:
+        return False
+
+    badge_text = f"श्रीमद्भगवद्गीता  •  अध्याय {shloka['chapter']}, श्लोक {shloka['verse']}"
+    ch_name = shloka.get("chapter_name_hi", "")
+    footer_text = f"{CHANNEL_NAME}  •  {CHANNEL_HANDLE}"
+
+    if mode == "shloka":
+        hook_text = HOOK_PILLS[(max(1, int(shloka.get("order", 1))) - 1) % len(HOOK_PILLS)]
+        hook_html = f'<div class="hook">{html.escape(hook_text)}</div>'
+        card_label = "॥ संस्कृत श्लोक ॥"
+        body_html = "<br>".join(html.escape(l) for l in shloka["sanskrit"].split("\n"))
+        body_cls = "shloka-body"
+        bottom_hint = "सरल हिंदी अर्थ आगे सुनें..."
+    else:
+        hook_html = ""
+        card_label = "॥ सरल हिंदी भावार्थ ॥" if total_beats == 1 else f"॥ सरल हिंदी भावार्थ ({beat_idx}/{total_beats}) ॥"
+        body_html = html.escape(text_chunk)
+        body_cls = "meaning-body"
+        bottom_hint = "हर दिन एक गीता श्लोक के लिए Subscribe करें" if beat_idx == total_beats else "अंतिम सार आगे देखें..."
+
+    font_serif_uri = Path(FONT_SERIF_BOLD).as_uri() if Path(FONT_SERIF_BOLD).exists() else ""
+    font_sans_uri = Path(FONT_SANS_BOLD).as_uri() if Path(FONT_SANS_BOLD).exists() else ""
+
+    html_doc = f"""<!doctype html><html><head><meta charset="utf-8"><style>
+@font-face {{ font-family:'GitaSerif'; src:url('{font_serif_uri}'); }}
+@font-face {{ font-family:'GitaSans'; src:url('{font_sans_uri}'); }}
+* {{ box-sizing:border-box; margin:0; padding:0; }}
+html, body {{
+  width:{WIDTH}px; height:{HEIGHT}px; overflow:hidden;
+  background:transparent;
+  font-family:'GitaSans','Nirmala UI','Noto Sans Devanagari',sans-serif;
+}}
+.badge {{
+  position:absolute; top:155px; left:50%; transform:translateX(-50%);
+  white-space:nowrap; padding:12px 38px; border-radius:34px;
+  background:{_rgba_css(style['badge_bg'])};
+  border:2px solid {_rgba_css(style['accent_dim'])};
+  color:{_rgba_css(style['accent'])};
+  font-size:32px; font-weight:700;
+}}
+.ch-name {{
+  position:absolute; top:232px; left:0; width:100%; text-align:center;
+  color:{_rgba_css(style['shloka_color'])}; font-size:34px; font-weight:700;
+}}
+.scene-border {{
+  position:absolute; left:{SCENE_X}px; top:{SCENE_Y}px;
+  width:{SCENE_W}px; height:{SCENE_H}px; border-radius:28px;
+  border:3px solid {_rgba_css(style['accent_dim'])};
+}}
+.hook {{
+  position:absolute; top:782px; left:50%; transform:translateX(-50%);
+  white-space:nowrap; padding:8px 30px; border-radius:22px;
+  background:{_rgba_css(style['hook_bg'])};
+  border:2px solid {_rgba_css(style['accent'])};
+  color:{_rgba_css(style['hook_text'])};
+  font-size:27px; font-weight:700; z-index:2;
+}}
+.card {{
+  position:absolute; left:75px; top:845px; width:{WIDTH - 150}px; height:680px;
+  border-radius:32px;
+  background:{_rgba_css(style['card_bg'])};
+  border:2px solid {_rgba_css(style['card_border'])};
+  display:flex; flex-direction:column; align-items:center;
+  padding:32px 44px 26px 44px; text-align:center;
+}}
+.card-label {{
+  color:{_rgba_css(style['accent'])}; font-size:34px; font-weight:700;
+}}
+.div-line {{
+  width:300px; height:2px; background:{_rgba_css(style['accent_dim'])}; margin:16px 0 18px 0;
+}}
+.shloka-body {{
+  flex:1; display:flex; align-items:center; justify-content:center;
+  font-family:'GitaSerif','GitaSans','Nirmala UI',serif;
+  color:{_rgba_css(style['shloka_color'])};
+  font-size:44px; line-height:1.58; font-weight:700;
+}}
+.meaning-body {{
+  flex:1; display:flex; align-items:center; justify-content:center;
+  color:{_rgba_css(style['meaning_color'])};
+  font-size:38px; line-height:1.52; font-weight:700;
+}}
+.bottom-hint {{
+  color:{_rgba_css(style['footer_color'])}; font-size:26px; margin-top:12px;
+}}
+.footer {{
+  position:absolute; top:1562px; left:0; width:100%; text-align:center;
+  color:{_rgba_css(style['footer_color'])}; font-size:29px; font-weight:500;
+}}
+</style></head><body>
+  <div class="badge">{html.escape(badge_text)}</div>
+  <div class="ch-name">{html.escape(ch_name)}</div>
+  <div class="scene-border"></div>
+  {hook_html}
+  <div class="card">
+    <div class="card-label">{html.escape(card_label)}</div>
+    <div class="div-line"></div>
+    <div class="{body_cls}"><div>{body_html}</div></div>
+    <div class="bottom-hint">{html.escape(bottom_hint)}</div>
+  </div>
+  <div class="footer">{html.escape(footer_text)}</div>
+</body></html>"""
+
+    html_file = out_path.with_suffix(".html")
+    layer_png = out_path.with_suffix(".layer.png")
+    html_file.write_text(html_doc, encoding="utf-8")
+    try:
+        subprocess.run(
+            [
+                browser,
+                "--headless=new",
+                "--disable-gpu",
+                "--hide-scrollbars",
+                "--default-background-color=00000000",
+                f"--window-size={WIDTH},{HEIGHT}",
+                f"--screenshot={layer_png}",
+                html_file.as_uri(),
+            ],
+            check=True,
+            capture_output=True,
+        )
+        base_bg = _build_cutout_bg(style)
+        fg = Image.open(layer_png).convert("RGBA").resize((WIDTH, HEIGHT), Image.Resampling.LANCZOS)
+        Image.alpha_composite(base_bg, fg).save(out_path)
+        return True
+    finally:
+        html_file.unlink(missing_ok=True)
+        layer_png.unlink(missing_ok=True)
+
+
+def _build_cutout_bg(style: dict) -> Image.Image:
+    """Load 9:16 theme background with transparent rounded cutout for the scene."""
+    bg_candidate = BACKGROUNDS_DIR / style.get("bg_file", "")
+    if bg_candidate.exists():
+        img = Image.open(bg_candidate).convert("RGBA").resize((WIDTH, HEIGHT), Image.Resampling.LANCZOS)
+    else:
+        bg_path = ASSETS_DIR / "short_bg.jpg"
+        img = Image.open(bg_path).convert("RGBA").resize((WIDTH, HEIGHT), Image.Resampling.LANCZOS)
+        tint_layer = Image.new("RGBA", (WIDTH, HEIGHT), style["bg_tint"])
+        img = Image.alpha_composite(img, tint_layer)
+
+    alpha = img.getchannel("A")
+    alpha_draw = ImageDraw.Draw(alpha)
+    alpha_draw.rounded_rectangle(
+        [SCENE_X, SCENE_Y, SCENE_X + SCENE_W, SCENE_Y + SCENE_H],
+        radius=28,
+        fill=0,
+    )
+    img.putalpha(alpha)
+    return img
+
+
 def create_overlay_base(shloka: dict, style: dict) -> Image.Image:
     """Create RGBA background with per-video 9:16 theme image and transparent scene cutout."""
     bg_candidate = BACKGROUNDS_DIR / style.get("bg_file", "")
@@ -571,6 +757,8 @@ def create_overlay_base(shloka: dict, style: dict) -> Image.Image:
 
 
 def render_shloka_overlay(shloka: dict, style: dict, out_path: Path) -> None:
+    if (not features.check("raqm")) and _render_html_text_layer(shloka, style, out_path, mode="shloka"):
+        return
     img = create_overlay_base(shloka, style)
     draw = ImageDraw.Draw(img, "RGBA")
 
@@ -603,6 +791,10 @@ def render_shloka_overlay(shloka: dict, style: dict, out_path: Path) -> None:
 
 
 def render_meaning_overlay(shloka: dict, style: dict, text_chunk: str, beat_idx: int, total_beats: int, out_path: Path) -> None:
+    if (not features.check("raqm")) and _render_html_text_layer(
+        shloka, style, out_path, mode="meaning", text_chunk=text_chunk, beat_idx=beat_idx, total_beats=total_beats
+    ):
+        return
     img = create_overlay_base(shloka, style)
     draw = ImageDraw.Draw(img, "RGBA")
 
