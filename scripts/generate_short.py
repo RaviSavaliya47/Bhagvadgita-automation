@@ -34,14 +34,14 @@ FONT_LATIN_BOLD = "/usr/share/fonts/truetype/noto/NotoSans-Bold.ttf"
 FONT_LATIN_REG = "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf"
 
 WIDTH, HEIGHT = 1080, 1920
-CHANNEL_HANDLE = "@GitaSaarHindi"
+CHANNEL_HANDLE = "@gitasaarhindi-1"
 CHANNEL_NAME = "गीता सार हिंदी"
 
 # Scene window geometry (used for both alpha cutout and ffmpeg zoompan placement)
 SCENE_W, SCENE_H = 920, 490
 SCENE_X, SCENE_Y = (WIDTH - SCENE_W) // 2, 315
 
-# Color Palette
+# Default fallback palette
 GOLD = (245, 199, 107)
 GOLD_DIM = (212, 175, 55)
 CREAM = (248, 241, 228)
@@ -49,6 +49,110 @@ WHITE = (255, 255, 255)
 SAFFRON = (232, 122, 62)
 CARD_BG = (10, 15, 36, 226)
 CARD_BORDER = (212, 175, 55, 185)
+
+# 5 distinct devotional theme styles (paired with 6 scene images => 30 unique combinations)
+THEME_STYLES = [
+    {
+        "name": "midnight_gold",
+        "bg_tint": (8, 13, 30, 80),
+        "badge_bg": (14, 20, 48, 235),
+        "card_bg": (10, 15, 36, 228),
+        "card_border": (212, 175, 55, 195),
+        "accent": (245, 199, 107),
+        "accent_dim": (212, 175, 55),
+        "shloka_color": (248, 241, 228),
+        "meaning_color": (255, 255, 255),
+        "hook_bg": (180, 72, 24, 245),
+        "hook_text": (255, 255, 255),
+        "footer_color": (212, 175, 55, 225),
+        "progress_hex": "0xF5C76B",
+    },
+    {
+        "name": "royal_maroon",
+        "bg_tint": (42, 8, 14, 150),
+        "badge_bg": (58, 12, 20, 238),
+        "card_bg": (40, 9, 15, 232),
+        "card_border": (242, 201, 109, 200),
+        "accent": (242, 201, 109),
+        "accent_dim": (214, 165, 72),
+        "shloka_color": (255, 244, 224),
+        "meaning_color": (255, 250, 242),
+        "hook_bg": (200, 75, 17, 245),
+        "hook_text": (255, 255, 255),
+        "footer_color": (242, 201, 109, 230),
+        "progress_hex": "0xF2C96D",
+    },
+    {
+        "name": "vrindavan_emerald",
+        "bg_tint": (6, 32, 28, 155),
+        "badge_bg": (8, 42, 36, 238),
+        "card_bg": (7, 30, 26, 232),
+        "card_border": (110, 220, 195, 190),
+        "accent": (243, 200, 106),
+        "accent_dim": (100, 210, 185),
+        "shloka_color": (242, 252, 246),
+        "meaning_color": (255, 255, 255),
+        "hook_bg": (22, 128, 108, 245),
+        "hook_text": (255, 255, 255),
+        "footer_color": (243, 200, 106, 225),
+        "progress_hex": "0x64D2B9",
+    },
+    {
+        "name": "sacred_saffron",
+        "bg_tint": (48, 20, 6, 155),
+        "badge_bg": (62, 26, 8, 238),
+        "card_bg": (44, 18, 6, 232),
+        "card_border": (255, 179, 71, 200),
+        "accent": (255, 188, 92),
+        "accent_dim": (224, 130, 50),
+        "shloka_color": (255, 243, 224),
+        "meaning_color": (255, 255, 255),
+        "hook_bg": (204, 82, 20, 245),
+        "hook_text": (255, 255, 255),
+        "footer_color": (255, 188, 92, 230),
+        "progress_hex": "0xFFBC5C",
+    },
+    {
+        "name": "twilight_lotus",
+        "bg_tint": (26, 10, 44, 155),
+        "badge_bg": (38, 14, 62, 238),
+        "card_bg": (26, 10, 42, 232),
+        "card_border": (244, 184, 196, 195),
+        "accent": (244, 196, 206),
+        "accent_dim": (190, 148, 230),
+        "shloka_color": (252, 242, 255),
+        "meaning_color": (255, 255, 255),
+        "hook_bg": (158, 54, 118, 245),
+        "hook_text": (255, 255, 255),
+        "footer_color": (244, 196, 206, 225),
+        "progress_hex": "0xF4C4CE",
+    },
+]
+
+HOOK_PILLS = [
+    "अनमोल गीता उपदेश — पूरा ज़रूर सुनें",
+    "जब मन अशांत हो — श्रीकृष्ण का यह श्लोक सुनें",
+    "जीवन बदल देने वाला गीता सार 🙏",
+    "हर समस्या का समाधान — श्रीमद्भगवद्गीता",
+    "आज का दिव्य गीता संदेश — अंत तक देखें",
+]
+
+
+def get_theme_style(order: int) -> dict:
+    return THEME_STYLES[(max(1, order) - 1) % len(THEME_STYLES)]
+
+
+def get_scene_path(shloka: dict) -> Path:
+    """Rotate across all available scene images so consecutive videos never repeat."""
+    all_scenes = sorted(
+        p for p in SCENES_DIR.iterdir()
+        if p.is_file() and p.suffix.lower() in (".jpg", ".jpeg", ".png")
+    )
+    if all_scenes:
+        idx = (max(1, int(shloka.get("order", 1))) - 1) % len(all_scenes)
+        return all_scenes[idx]
+    scene_file = THEME_IMAGE_MAP.get(shloka.get("theme", "kurukshetra_chariot"), "kurukshetra_chariot.jpg")
+    return SCENES_DIR / scene_file
 
 THEME_IMAGE_MAP = {
     "kurukshetra_chariot": "kurukshetra_chariot.jpg",
@@ -273,10 +377,13 @@ def split_meaning_beats(text: str) -> list[str]:
     return [" ".join(words[:mid_w]), " ".join(words[mid_w:])]
 
 
-def create_overlay_base(shloka: dict) -> Image.Image:
-    """Create RGBA background with a transparent rounded window for the animated scene."""
+def create_overlay_base(shloka: dict, style: dict) -> Image.Image:
+    """Create RGBA background with per-video theme tint and transparent scene cutout."""
     bg_path = ASSETS_DIR / "short_bg.jpg"
     img = Image.open(bg_path).convert("RGBA").resize((WIDTH, HEIGHT), Image.Resampling.LANCZOS)
+
+    tint_layer = Image.new("RGBA", (WIDTH, HEIGHT), style["bg_tint"])
+    img = Image.alpha_composite(img, tint_layer)
 
     # Punch transparent rounded cutout where the animated Ken Burns scene sits
     alpha = img.getchannel("A")
@@ -289,11 +396,11 @@ def create_overlay_base(shloka: dict) -> Image.Image:
     img.putalpha(alpha)
 
     draw = ImageDraw.Draw(img, "RGBA")
-    # Golden border around the scene cutout
+    # Theme-colored border around the scene cutout
     draw.rounded_rectangle(
         [SCENE_X, SCENE_Y, SCENE_X + SCENE_W, SCENE_Y + SCENE_H],
         radius=28,
-        outline=GOLD_DIM,
+        outline=style["accent_dim"],
         width=3,
     )
 
@@ -317,23 +424,23 @@ def create_overlay_base(shloka: dict) -> Image.Image:
     ry0 = 155
     rx1 = (WIDTH + bw) // 2 + pad_x
     ry1 = ry0 + bh + pad_y * 2
-    draw.rounded_rectangle([rx0, ry0, rx1, ry1], radius=34, fill=(14, 20, 48, 235), outline=GOLD_DIM, width=2)
-    draw_mixed_centered(draw, badge_text, font_badge_dev, font_badge_lat, ry0 + pad_y - 2, GOLD)
+    draw.rounded_rectangle([rx0, ry0, rx1, ry1], radius=34, fill=style["badge_bg"], outline=style["accent_dim"], width=2)
+    draw_mixed_centered(draw, badge_text, font_badge_dev, font_badge_lat, ry0 + pad_y - 2, style["accent"])
 
     # Chapter Name below badge
     ch_name = shloka.get("chapter_name_hi", "")
     if ch_name:
-        draw_centered_lines(draw, [ch_name], font_ch_name, ry1 + 14, 8, CREAM)
+        draw_centered_lines(draw, [ch_name], font_ch_name, ry1 + 14, 8, style["shloka_color"])
 
     # Channel Watermark above bottom lotus
     footer_text = f"{CHANNEL_NAME}  •  {CHANNEL_HANDLE}"
-    draw_mixed_centered(draw, footer_text, font_footer_dev, font_footer_lat, 1565, (212, 175, 55, 225))
+    draw_mixed_centered(draw, footer_text, font_footer_dev, font_footer_lat, 1565, style["footer_color"])
 
     return img
 
 
-def render_shloka_overlay(shloka: dict, out_path: Path) -> None:
-    img = create_overlay_base(shloka)
+def render_shloka_overlay(shloka: dict, style: dict, out_path: Path) -> None:
+    img = create_overlay_base(shloka, style)
     draw = ImageDraw.Draw(img, "RGBA")
 
     font_hook = ImageFont.truetype(FONT_SANS_BOLD, 28)
@@ -341,31 +448,31 @@ def render_shloka_overlay(shloka: dict, out_path: Path) -> None:
     font_hint = ImageFont.truetype(FONT_SANS_REG, 27)
 
     # Attention-grabbing Hook Pill overlapping top of text card
-    hook_text = "अनमोल गीता उपदेश — पूरा ज़रूर सुनें"
+    hook_text = HOOK_PILLS[(max(1, int(shloka.get("order", 1))) - 1) % len(HOOK_PILLS)]
     hbbox = draw.textbbox((0, 0), hook_text, font=font_hook)
     hw = hbbox[2] - hbbox[0]
     hx0 = (WIDTH - hw) // 2 - 28
-    draw.rounded_rectangle([hx0, 782, (WIDTH + hw) // 2 + 28, 830], radius=22, fill=(180, 72, 24, 245), outline=GOLD, width=2)
-    draw_centered_lines(draw, [hook_text], font_hook, 788, 0, WHITE)
+    draw.rounded_rectangle([hx0, 782, (WIDTH + hw) // 2 + 28, 830], radius=22, fill=style["hook_bg"], outline=style["accent"], width=2)
+    draw_centered_lines(draw, [hook_text], font_hook, 788, 0, style["hook_text"])
 
     card_rect = [75, 845, WIDTH - 75, 1525]
-    draw.rounded_rectangle(card_rect, radius=32, fill=CARD_BG, outline=CARD_BORDER, width=2)
+    draw.rounded_rectangle(card_rect, radius=32, fill=style["card_bg"], outline=style["card_border"], width=2)
 
-    draw_centered_lines(draw, ["॥ संस्कृत श्लोक ॥"], font_label, 880, 8, GOLD)
-    draw.line([(WIDTH // 2 - 140, 942), (WIDTH // 2 + 140, 942)], fill=GOLD_DIM, width=2)
+    draw_centered_lines(draw, ["॥ संस्कृत श्लोक ॥"], font_label, 880, 8, style["accent"])
+    draw.line([(WIDTH // 2 - 140, 942), (WIDTH // 2 + 140, 942)], fill=style["accent_dim"], width=2)
 
     font_shloka, lines, spacing, total_h = fit_text_block(
         draw, shloka["sanskrit"], FONT_SERIF_BOLD, WIDTH - 210, 420, start_size=48, min_size=32, line_spacing_ratio=0.5
     )
     y_start = 978 + max(0, (420 - total_h) // 2)
-    draw_centered_lines(draw, lines, font_shloka, y_start, spacing, CREAM)
+    draw_centered_lines(draw, lines, font_shloka, y_start, spacing, style["shloka_color"])
 
-    draw_centered_lines(draw, ["सरल हिंदी अर्थ आगे सुनें..."], font_hint, 1455, 8, (245, 199, 107, 200))
+    draw_centered_lines(draw, ["सरल हिंदी अर्थ आगे सुनें..."], font_hint, 1455, 8, style["footer_color"])
     img.save(out_path)
 
 
-def render_meaning_overlay(shloka: dict, text_chunk: str, beat_idx: int, total_beats: int, out_path: Path) -> None:
-    img = create_overlay_base(shloka)
+def render_meaning_overlay(shloka: dict, style: dict, text_chunk: str, beat_idx: int, total_beats: int, out_path: Path) -> None:
+    img = create_overlay_base(shloka, style)
     draw = ImageDraw.Draw(img, "RGBA")
 
     font_label = ImageFont.truetype(FONT_SANS_BOLD, 34)
@@ -373,20 +480,20 @@ def render_meaning_overlay(shloka: dict, text_chunk: str, beat_idx: int, total_b
     font_cta_lat = ImageFont.truetype(FONT_LATIN_REG, 24)
 
     card_rect = [75, 845, WIDTH - 75, 1525]
-    draw.rounded_rectangle(card_rect, radius=32, fill=CARD_BG, outline=CARD_BORDER, width=2)
+    draw.rounded_rectangle(card_rect, radius=32, fill=style["card_bg"], outline=style["card_border"], width=2)
 
     label = "॥ सरल हिंदी भावार्थ ॥" if total_beats == 1 else f"॥ सरल हिंदी भावार्थ ({beat_idx}/{total_beats}) ॥"
-    draw_mixed_centered(draw, label, font_label, ImageFont.truetype(FONT_LATIN_BOLD, 30), 880, GOLD)
-    draw.line([(WIDTH // 2 - 160, 942), (WIDTH // 2 + 160, 942)], fill=GOLD_DIM, width=2)
+    draw_mixed_centered(draw, label, font_label, ImageFont.truetype(FONT_LATIN_BOLD, 30), 880, style["accent"])
+    draw.line([(WIDTH // 2 - 160, 942), (WIDTH // 2 + 160, 942)], fill=style["accent_dim"], width=2)
 
     font_meaning, lines, spacing, total_h = fit_text_block(
         draw, text_chunk, FONT_SANS_BOLD, WIDTH - 200, 440, start_size=42, min_size=28, line_spacing_ratio=0.45
     )
     y_start = 975 + max(0, (430 - total_h) // 2)
-    draw_centered_lines(draw, lines, font_meaning, y_start, spacing, WHITE)
+    draw_centered_lines(draw, lines, font_meaning, y_start, spacing, style["meaning_color"])
 
     cta_text = "हर दिन एक गीता श्लोक के लिए Subscribe करें" if beat_idx == total_beats else "अंतिम सार आगे देखें..."
-    draw_mixed_centered(draw, cta_text, font_cta, font_cta_lat, 1455, (248, 241, 228, 215))
+    draw_mixed_centered(draw, cta_text, font_cta, font_cta_lat, 1455, style["footer_color"])
     img.save(out_path)
 
 
@@ -396,8 +503,9 @@ def build_video(shloka: dict, voice: str = "hi-IN-MadhurNeural") -> Path:
     ch, vs = shloka["chapter"], shloka["verse"]
     out_mp4 = OUTPUT_DIR / f"{order:03d}_gita_{ch}_{vs}.mp4"
 
-    scene_file = THEME_IMAGE_MAP.get(shloka.get("theme", "kurukshetra_chariot"), "kurukshetra_chariot.jpg")
-    scene_path = SCENES_DIR / scene_file
+    style = get_theme_style(order)
+    scene_path = get_scene_path(shloka)
+    print(f"Theme: {style['name']} | Scene: {scene_path.name}")
 
     beats = split_meaning_beats(shloka["hindi_meaning"])
 
@@ -425,10 +533,10 @@ def build_video(shloka: dict, voice: str = "hi-IN-MadhurNeural") -> Path:
 
         # Render RGBA overlays
         overlay_paths = [tmp_dir / "overlay_0.png"]
-        render_shloka_overlay(shloka, overlay_paths[0])
+        render_shloka_overlay(shloka, style, overlay_paths[0])
         for i, beat_text in enumerate(beats):
             op = tmp_dir / f"overlay_{i + 1}.png"
-            render_meaning_overlay(shloka, beat_text, i + 1, len(beats), op)
+            render_meaning_overlay(shloka, style, beat_text, i + 1, len(beats), op)
             overlay_paths.append(op)
 
         # Build ffmpeg filter graph:
@@ -472,15 +580,23 @@ def build_video(shloka: dict, voice: str = "hi-IN-MadhurNeural") -> Path:
 
         audio_concat = "".join(audio_labels) + f"concat=n={len(audio_labels)}:v=0:a=1[voice]"
 
-        # Animated golden progress bar at bottom of card (x=105..975, y=1510, h=6)
+        # Animated golden/theme progress bar at bottom of card (x=105..975, y=1510, h=6)
         bar_w = 870
+        motion_mode = order % 3
+        if motion_mode == 1:
+            zp_expr = f"zoompan=z='min(zoom+0.00020,1.08)':x='(iw-iw/zoom)*on/{total_frames}':y='ih/2-(ih/zoom/2)':d={total_frames}:s={SCENE_W}x{SCENE_H}:fps=30"
+        elif motion_mode == 2:
+            zp_expr = f"zoompan=z='min(zoom+0.00020,1.08)':x='(iw-iw/zoom)*(1-on/{total_frames})':y='ih/2-(ih/zoom/2)':d={total_frames}:s={SCENE_W}x{SCENE_H}:fps=30"
+        else:
+            zp_expr = f"zoompan=z='min(zoom+0.00018,1.08)':x='iw/2-(iw/zoom/2)':y='ih/2-(ih/zoom/2)':d={total_frames}:s={SCENE_W}x{SCENE_H}:fps=30"
+
         filter_complex = ";".join([
-            f"[0:v]scale=1840:980,zoompan=z='min(zoom+0.00018,1.08)':x='iw/2-(iw/zoom/2)':y='ih/2-(ih/zoom/2)':d={total_frames}:s={SCENE_W}x{SCENE_H}:fps=30[scene]",
+            f"[0:v]scale=1840:980,{zp_expr}[scene]",
             f"color=c=0x080D1E:s={WIDTH}x{HEIGHT}:r=30:d={total_dur:.2f}[canvas]",
             f"[canvas][scene]overlay={SCENE_X}:{SCENE_Y}:shortest=1[bgscene]",
             *ov_chain,
             f"[bgscene]{prev}overlay=0:0:shortest=1[withov]",
-            f"[withov]drawbox=x=105:y=1510:w='min({bar_w},{bar_w}*t/{total_dur:.2f})':h=6:color=0xF5C76B@0.9:t=fill[vout]",
+            f"[withov]drawbox=x=105:y=1510:w='min({bar_w},{bar_w}*t/{total_dur:.2f})':h=6:color={style['progress_hex']}@0.9:t=fill[vout]",
             *audio_filters,
             audio_concat,
             f"sine=frequency=130.81:sample_rate=44100:duration={total_dur:.2f},volume=0.022[d1]",
