@@ -227,6 +227,58 @@ THEME_STYLES = [
     },
 ]
 
+HOOK_QUESTIONS_BY_THEME = {
+    "kurukshetra_chariot": [
+        "जब जीवन के कठिन फैसले समझ न आएं, तो श्रीकृष्ण ने क्या कहा?",
+        "जब मन डर और उलझन से भर जाए, तो गीता क्या सिखाती है?",
+    ],
+    "karma_yoga": [
+        "मेहनत के बाद भी फल की चिंता सताए, तो कृष्ण ने क्या कहा?",
+        "बिना तनाव के अपना काम पूरे मन से कैसे करें?",
+    ],
+    "divine_knowledge": [
+        "सही और गलत की पहचान कैसे करें? गीता का अनमोल उत्तर!",
+        "जब मन भटके, तो सही दिशा कैसे पाएं?",
+    ],
+    "meditation_peace": [
+        "जब मन बहुत अशांत हो, तो शांति पाने के लिए कृष्ण ने क्या कहा?",
+        "गुस्से और बेचैनी पर काबू कैसे पाएं? गीता उपदेश सुनें!",
+    ],
+    "bhakti_devotion": [
+        "मुश्किल समय में ईश्वर पर भरोसा कैसे रखें? कृष्ण वाणी सुनें!",
+        "अकेलेपन और दुख में मन को शक्ति कहां से मिलती है?",
+    ],
+    "vishwaroopa": [
+        "जीवन की हर परिस्थिति में धैर्य कैसे रखें? गीता सार सुनें!",
+        "जब सब कुछ नियंत्रण से बाहर लगे, तो श्रीकृष्ण क्या सिखाते हैं?",
+    ],
+}
+
+SAAR_BY_THEME = {
+    "kurukshetra_chariot": "रोज़मर्रा के कठिन निर्णयों में घबराने की जगह शांत मन से सही और गलत को देखें — यही गीता का पहला सबक है।",
+    "karma_yoga": "आज के काम पर पूरा ध्यान दें और परिणाम की चिंता छोड़ दें — यही तनाव-मुक्त सफलता का मार्ग है।",
+    "divine_knowledge": "हर दिन थोड़ा समय आत्मचिंतन और सही ज्ञान को दें, तभी जीवन के फैसले स्पष्ट और मजबूत होते हैं।",
+    "meditation_peace": "दिन में कुछ मिनट शांत बैठकर अपने मन को देखें — शांत मन ही हर समस्या का सही हल खोजता है।",
+    "bhakti_devotion": "कठिन समय में भी श्रद्धा और सकारात्मकता न छोड़ें; ईश्वर पर विश्वास मन को अद्भुत शक्ति देता है।",
+    "vishwaroopa": "जीवन के उतार-चढ़ाव को बड़े दृष्टिकोण से देखें और हर हाल में अपना कर्तव्य निभाते रहें।",
+}
+
+
+def get_hook_question(shloka: dict) -> str:
+    if shloka.get("hook_question"):
+        return shloka["hook_question"].strip()
+    theme = shloka.get("theme", "kurukshetra_chariot")
+    options = HOOK_QUESTIONS_BY_THEME.get(theme, HOOK_QUESTIONS_BY_THEME["kurukshetra_chariot"])
+    return options[(max(1, int(shloka.get("order", 1))) - 1) % len(options)]
+
+
+def get_saar_text(shloka: dict) -> str:
+    if shloka.get("saar"):
+        return shloka["saar"].strip()
+    theme = shloka.get("theme", "kurukshetra_chariot")
+    return SAAR_BY_THEME.get(theme, SAAR_BY_THEME["kurukshetra_chariot"])
+
+
 HOOK_PILLS = [
     "अनमोल गीता उपदेश — पूरा ज़रूर सुनें",
     "जब मन अशांत हो — श्रीकृष्ण का यह श्लोक सुनें",
@@ -541,6 +593,62 @@ def _render_html_text_layer(
     if not browser:
         return False
 
+    if mode == "hook":
+        hook_q = get_hook_question(shloka)
+        font_sans_uri = Path(FONT_SANS_BOLD).as_uri() if Path(FONT_SANS_BOLD).exists() else ""
+        bg_candidate = BACKGROUNDS_DIR / style.get("bg_file", "")
+        bg_uri = bg_candidate.as_uri() if bg_candidate.exists() else ""
+        bg_css = f"url('{bg_uri}') center/cover no-repeat" if bg_uri else _rgba_css(style["card_bg"])
+        hook_html_doc = f"""<!doctype html><html><head><meta charset="utf-8"><style>
+@font-face {{ font-family:'GitaSans'; src:url('{font_sans_uri}'); }}
+* {{ box-sizing:border-box; margin:0; padding:0; }}
+html, body {{
+  width:{WIDTH}px; height:{HEIGHT}px; overflow:hidden;
+  background:{bg_css};
+  font-family:'GitaSans','Nirmala UI','Noto Sans Devanagari',sans-serif;
+}}
+.veil {{
+  width:100%; height:100%;
+  background:rgba(10,12,24,0.58);
+  display:flex; flex-direction:column; align-items:center; justify-content:space-between;
+  padding:230px 90px 210px 90px; text-align:center;
+}}
+.pill {{
+  padding:14px 38px; border-radius:36px;
+  background:{_rgba_css(style['hook_bg'])};
+  border:2px solid {_rgba_css(style['accent'])};
+  color:{_rgba_css(style['hook_text'])};
+  font-size:32px; font-weight:700;
+}}
+.q-card {{
+  width:100%; padding:54px 48px; border-radius:34px;
+  background:{_rgba_css(style['card_bg'])};
+  border:3px solid {_rgba_css(style['accent'])};
+  color:{_rgba_css(style['shloka_color'])};
+  font-size:56px; line-height:1.48; font-weight:700;
+}}
+.hint {{
+  color:{_rgba_css(style['accent'])}; font-size:32px; font-weight:600;
+}}
+</style></head><body><div class="veil">
+  <div class="pill">जीवन प्रश्न • गीता उत्तर</div>
+  <div class="q-card">{html.escape(hook_q)}</div>
+  <div class="hint">श्लोक और समाधान आगे सुनें...</div>
+</div></body></html>"""
+        html_file = out_path.with_suffix(".html")
+        html_file.write_text(hook_html_doc, encoding="utf-8")
+        try:
+            subprocess.run(
+                [
+                    browser, "--headless=new", "--disable-gpu", "--hide-scrollbars",
+                    f"--window-size={WIDTH},{HEIGHT}", f"--screenshot={out_path}", html_file.as_uri(),
+                ],
+                check=True, capture_output=True,
+            )
+            return True
+        finally:
+            html_file.unlink(missing_ok=True)
+
     badge_text = f"श्रीमद्भगवद्गीता  •  अध्याय {shloka['chapter']}, श्लोक {shloka['verse']}"
     ch_name = shloka.get("chapter_name_hi", "")
     footer_text = f"{CHANNEL_NAME}  •  {CHANNEL_HANDLE}"
@@ -552,12 +660,18 @@ def _render_html_text_layer(
         body_html = "<br>".join(html.escape(l) for l in shloka["sanskrit"].split("\n"))
         body_cls = "shloka-body"
         bottom_hint = "सरल हिंदी अर्थ आगे सुनें..."
+    elif mode == "saar":
+        hook_html = ""
+        card_label = "॥ जीवन सार (दैनिक जीवन में उपयोग) ॥"
+        body_html = html.escape(text_chunk)
+        body_cls = "meaning-body"
+        bottom_hint = "कमेंट में लिखें — जय श्री कृष्ण 🙏"
     else:
         hook_html = ""
         card_label = "॥ सरल हिंदी भावार्थ ॥" if total_beats == 1 else f"॥ सरल हिंदी भावार्थ ({beat_idx}/{total_beats}) ॥"
         body_html = html.escape(text_chunk)
         body_cls = "meaning-body"
-        bottom_hint = "हर दिन एक गीता श्लोक के लिए Subscribe करें" if beat_idx == total_beats else "अंतिम सार आगे देखें..."
+        bottom_hint = "अंतिम जीवन सार आगे सुनें..." if beat_idx == total_beats else "अंतिम सार आगे देखें..."
 
     font_serif_uri = Path(FONT_SERIF_BOLD).as_uri() if Path(FONT_SERIF_BOLD).exists() else ""
     font_sans_uri = Path(FONT_SANS_BOLD).as_uri() if Path(FONT_SANS_BOLD).exists() else ""
@@ -756,6 +870,55 @@ def create_overlay_base(shloka: dict, style: dict) -> Image.Image:
     return img
 
 
+def render_hook_overlay(shloka: dict, style: dict, out_path: Path) -> None:
+    """0-3s strict opener: real-life problem question only (no chapter/verse/shloka)."""
+    if (not features.check("raqm")) and _render_html_text_layer(shloka, style, out_path, mode="hook"):
+        return
+    bg_candidate = BACKGROUNDS_DIR / style.get("bg_file", "")
+    if bg_candidate.exists():
+        img = Image.open(bg_candidate).convert("RGBA").resize((WIDTH, HEIGHT), Image.Resampling.LANCZOS)
+    else:
+        img = Image.open(ASSETS_DIR / "short_bg.jpg").convert("RGBA").resize((WIDTH, HEIGHT), Image.Resampling.LANCZOS)
+    img = Image.alpha_composite(img, Image.new("RGBA", (WIDTH, HEIGHT), (10, 12, 24, 150)))
+    draw = ImageDraw.Draw(img, "RGBA")
+
+    font_pill = ImageFont.truetype(FONT_SANS_BOLD, 32)
+    font_hint = ImageFont.truetype(FONT_SANS_REG, 32)
+    pill_txt = "जीवन प्रश्न • गीता उत्तर"
+    pw = draw.textbbox((0, 0), pill_txt, font=font_pill)[2]
+    draw.rounded_rectangle([(WIDTH - pw) // 2 - 38, 230, (WIDTH + pw) // 2 + 38, 300], radius=34, fill=style["hook_bg"], outline=style["accent"], width=2)
+    draw_centered_lines(draw, [pill_txt], font_pill, 244, 0, style["hook_text"])
+
+    draw.rounded_rectangle([85, 620, WIDTH - 85, 1220], radius=34, fill=style["card_bg"], outline=style["accent"], width=3)
+    font_q, lines, spacing, total_h = fit_text_block(
+        draw, get_hook_question(shloka), FONT_SANS_BOLD, WIDTH - 250, 480, start_size=56, min_size=36, line_spacing_ratio=0.48
+    )
+    draw_centered_lines(draw, lines, font_q, 680 + max(0, (480 - total_h) // 2), spacing, style["shloka_color"])
+    draw_centered_lines(draw, ["श्लोक और समाधान आगे सुनें..."], font_hint, 1620, 8, style["accent"])
+    img.save(out_path)
+
+
+def render_saar_overlay(shloka: dict, style: dict, saar_text: str, out_path: Path) -> None:
+    """Conclusion Saar beat: practical everyday-life takeaway + comment CTA."""
+    if (not features.check("raqm")) and _render_html_text_layer(shloka, style, out_path, mode="saar", text_chunk=saar_text):
+        return
+    img = create_overlay_base(shloka, style)
+    draw = ImageDraw.Draw(img, "RGBA")
+    font_label = ImageFont.truetype(FONT_SANS_BOLD, 32)
+    font_cta = ImageFont.truetype(FONT_SANS_REG, 28)
+
+    draw.rounded_rectangle([75, 845, WIDTH - 75, 1525], radius=32, fill=style["card_bg"], outline=style["accent"], width=3)
+    draw_centered_lines(draw, ["॥ जीवन सार (दैनिक जीवन में उपयोग) ॥"], font_label, 880, 8, style["accent"])
+    draw.line([(WIDTH // 2 - 200, 942), (WIDTH // 2 + 200, 942)], fill=style["accent_dim"], width=2)
+
+    font_saar, lines, spacing, total_h = fit_text_block(
+        draw, saar_text, FONT_SANS_BOLD, WIDTH - 200, 430, start_size=42, min_size=28, line_spacing_ratio=0.46
+    )
+    draw_centered_lines(draw, lines, font_saar, 975 + max(0, (430 - total_h) // 2), spacing, style["meaning_color"])
+    draw_centered_lines(draw, ["कमेंट में लिखें — जय श्री कृष्ण 🙏"], font_cta, 1455, 8, style["footer_color"])
+    img.save(out_path)
+
+
 def render_shloka_overlay(shloka: dict, style: dict, out_path: Path) -> None:
     if (not features.check("raqm")) and _render_html_text_layer(shloka, style, out_path, mode="shloka"):
         return
@@ -830,37 +993,55 @@ def build_video(shloka: dict, voice: str = "hi-IN-MadhurNeural") -> Path:
     scene_path = get_scene_path(shloka)
     print(f"Theme: {style['name']} | Scene: {scene_path.name}")
 
+    hook_question = get_hook_question(shloka)
+    saar_text = get_saar_text(shloka)
     beats = split_meaning_beats(shloka["hindi_meaning"])
 
     with tempfile.TemporaryDirectory() as tmp:
         tmp_dir = Path(tmp)
+        hook_audio = tmp_dir / "hook.mp3"
         shloka_audio = tmp_dir / "shloka.mp3"
         meaning_audios = [tmp_dir / f"meaning_{i}.mp3" for i in range(len(beats))]
+        saar_audio = tmp_dir / "saar.mp3"
 
-        # Tight, natural pacing for high Shorts retention
+        # 0-3s Hook + Sanskrit Shloka + Full Hindi Meaning + Practical Saar
+        pre_hook = shloka.get("hook_audio", "").strip()
+        if pre_hook and Path(pre_hook).exists():
+            shutil.copy2(pre_hook, hook_audio)
+        else:
+            synthesize_tts(hook_question, hook_audio, voice, rate="+8%", pitch="+0Hz", slow_fallback=False)
+
         synthesize_tts(shloka["sanskrit_tts"], shloka_audio, voice, rate="-10%", pitch="-3Hz", slow_fallback=True)
         for i, beat_text in enumerate(beats):
             synthesize_tts(beat_text, meaning_audios[i], voice, rate="+2%", pitch="-2Hz", slow_fallback=False)
+        synthesize_tts(f"जीवन सार: {saar_text}", saar_audio, voice, rate="+2%", pitch="-1Hz", slow_fallback=False)
 
+        d_hook = min(3.4, max(2.6, get_duration(hook_audio) + 0.15))
         d_shloka = get_duration(shloka_audio)
         d_beats = [get_duration(p) for p in meaning_audios]
+        d_saar = get_duration(saar_audio)
 
         gap = 0.35
-        tail = 0.45
-        seg_durations = [d_shloka + gap]
-        for idx, db in enumerate(d_beats):
-            seg_durations.append(db + (tail if idx == len(d_beats) - 1 else 0.15))
+        tail = 0.55
+        seg_durations = [d_hook, d_shloka + gap]
+        for db in d_beats:
+            seg_durations.append(db + 0.20)
+        seg_durations.append(d_saar + tail)
 
         total_dur = sum(seg_durations)
         total_frames = int(total_dur * 30) + 15
 
-        # Render RGBA overlays
-        overlay_paths = [tmp_dir / "overlay_0.png"]
-        render_shloka_overlay(shloka, style, overlay_paths[0])
+        # Render RGBA overlays: Hook -> Shloka -> Meaning beats -> Saar
+        overlay_paths = [tmp_dir / "overlay_0_hook.png", tmp_dir / "overlay_1_shloka.png"]
+        render_hook_overlay(shloka, style, overlay_paths[0])
+        render_shloka_overlay(shloka, style, overlay_paths[1])
         for i, beat_text in enumerate(beats):
-            op = tmp_dir / f"overlay_{i + 1}.png"
+            op = tmp_dir / f"overlay_{i + 2}_meaning.png"
             render_meaning_overlay(shloka, style, beat_text, i + 1, len(beats), op)
             overlay_paths.append(op)
+        saar_op = tmp_dir / f"overlay_{len(beats) + 2}_saar.png"
+        render_saar_overlay(shloka, style, saar_text, saar_op)
+        overlay_paths.append(saar_op)
 
         # Build ffmpeg filter graph:
         # Input 0: scene image -> smooth Ken Burns zoompan inside 920x490
@@ -870,13 +1051,12 @@ def build_video(shloka: dict, voice: str = "hi-IN-MadhurNeural") -> Path:
         for idx, op in enumerate(overlay_paths):
             dur = seg_durations[idx] + (0.4 if idx < len(overlay_paths) - 1 else 0.2)
             inputs.extend(["-loop", "1", "-t", f"{dur:.2f}", "-i", str(op)])
-        inputs.extend(["-i", str(shloka_audio)])
-        for ma in meaning_audios:
-            inputs.extend(["-i", str(ma)])
+        audio_segments = [hook_audio, shloka_audio, *meaning_audios, saar_audio]
+        for seg_a in audio_segments:
+            inputs.extend(["-i", str(seg_a)])
 
         n_ov = len(overlay_paths)
         ov_chain = []
-        # Chain overlays with 0.35s fade transitions
         for idx in range(n_ov):
             ov_chain.append(f"[{idx + 1}:v]format=rgba,fps=30[ov{idx}]")
 
@@ -894,12 +1074,16 @@ def build_video(shloka: dict, voice: str = "hi-IN-MadhurNeural") -> Path:
         audio_start_idx = 1 + n_ov
         audio_labels = []
         audio_filters = []
-        audio_filters.append(f"[{audio_start_idx}:a]adelay=150|150,apad=pad_dur={gap}[a0]")
-        audio_labels.append("[a0]")
-        for i in range(len(meaning_audios)):
-            pad_d = tail if i == len(meaning_audios) - 1 else 0.15
-            audio_filters.append(f"[{audio_start_idx + 1 + i}:a]apad=pad_dur={pad_d}[a{i + 1}]")
-            audio_labels.append(f"[a{i + 1}]")
+        for i in range(len(audio_segments)):
+            if i == 0:
+                audio_filters.append(f"[{audio_start_idx}:a]atrim=0:{d_hook:.2f},asetpts=PTS-STARTPTS,apad=whole_dur={d_hook:.2f}[a0]")
+            elif i == 1:
+                audio_filters.append(f"[{audio_start_idx + 1}:a]adelay=120|120,apad=pad_dur={gap}[a1]")
+            elif i == len(audio_segments) - 1:
+                audio_filters.append(f"[{audio_start_idx + i}:a]apad=pad_dur={tail}[a{i}]")
+            else:
+                audio_filters.append(f"[{audio_start_idx + i}:a]apad=pad_dur=0.20[a{i}]")
+            audio_labels.append(f"[a{i}]")
 
         audio_concat = "".join(audio_labels) + f"concat=n={len(audio_labels)}:v=0:a=1[voice]"
 
