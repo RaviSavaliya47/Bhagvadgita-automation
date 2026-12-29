@@ -24,6 +24,7 @@ try:
 except ImportError:
     gTTS = None
 from PIL import Image, ImageDraw, ImageFont, features
+from quill_animator import QuillStage, detect_text_lines, render_quill_video
 
 ROOT_DIR = Path(__file__).resolve().parent.parent
 ASSETS_DIR = ROOT_DIR / "assets" / "branding"
@@ -970,6 +971,235 @@ def render_meaning_overlay(shloka: dict, style: dict, text_chunk: str, beat_idx:
     img.save(out_path)
 
 
+def _render_html_only_text(
+    shloka: dict,
+    style: dict,
+    mode: str,
+    tmp_dir: Path,
+    text_chunk: str = "",
+    beat_idx: int = 1,
+    total_beats: int = 1,
+) -> tuple[Image.Image, Image.Image, tuple[int, int]] | None:
+    """
+    Build (bg_rgba, text_rgba, (y_min, y_max)) for quill animation.
+    Returns None if headless browser is unavailable (falls back to Pillow).
+    """
+    browser = _find_headless_browser()
+    if not browser:
+        return None
+
+    font_serif_uri = Path(FONT_SERIF_BOLD).as_uri() if Path(FONT_SERIF_BOLD).exists() else ""
+    font_sans_uri = Path(FONT_SANS_BOLD).as_uri() if Path(FONT_SANS_BOLD).exists() else ""
+
+    if mode == "hook":
+        bg_candidate = BACKGROUNDS_DIR / style.get("bg_file", "")
+        if bg_candidate.exists():
+            bg_img = Image.open(bg_candidate).convert("RGBA").resize((WIDTH, HEIGHT), Image.Resampling.LANCZOS)
+        else:
+            bg_img = Image.open(ASSETS_DIR / "short_bg.jpg").convert("RGBA").resize((WIDTH, HEIGHT), Image.Resampling.LANCZOS)
+        bg_img = Image.alpha_composite(bg_img, Image.new("RGBA", (WIDTH, HEIGHT), (10, 12, 24, 148)))
+
+        hook_q = get_hook_question(shloka)
+        chrome_html = f"""<!doctype html><html><head><meta charset="utf-8"><style>
+@font-face {{ font-family:'GitaSans'; src:url('{font_sans_uri}'); }}
+* {{ box-sizing:border-box; margin:0; padding:0; }}
+html, body {{ width:{WIDTH}px; height:{HEIGHT}px; overflow:hidden; background:transparent;
+  font-family:'GitaSans','Nirmala UI','Noto Sans Devanagari',sans-serif; }}
+.pill {{ position:absolute; top:230px; left:50%; transform:translateX(-50%); white-space:nowrap;
+  padding:14px 38px; border-radius:36px; background:{_rgba_css(style['hook_bg'])};
+  border:2px solid {_rgba_css(style['accent'])}; color:{_rgba_css(style['hook_text'])};
+  font-size:32px; font-weight:700; }}
+.q-card {{ position:absolute; left:85px; top:620px; width:{WIDTH - 170}px; height:600px;
+  border-radius:34px; background:{_rgba_css(style['card_bg'])};
+  border:3px solid {_rgba_css(style['accent'])}; }}
+.hint {{ position:absolute; top:1620px; left:0; width:100%; text-align:center;
+  color:{_rgba_css(style['accent'])}; font-size:32px; font-weight:600; }}
+</style></head><body>
+  <div class="pill">जीवन प्रश्न • गीता उत्तर</div>
+  <div class="q-card"></div>
+  <div class="hint">श्लोक और समाधान आगे सुनें...</div>
+</body></html>"""
+        text_html = f"""<!doctype html><html><head><meta charset="utf-8"><style>
+@font-face {{ font-family:'GitaSans'; src:url('{font_sans_uri}'); }}
+* {{ box-sizing:border-box; margin:0; padding:0; }}
+html, body {{ width:{WIDTH}px; height:{HEIGHT}px; overflow:hidden; background:transparent;
+  font-family:'GitaSans','Nirmala UI','Noto Sans Devanagari',sans-serif; }}
+.q-txt {{ position:absolute; left:135px; top:640px; width:{WIDTH - 270}px; height:560px;
+  display:flex; align-items:center; justify-content:center; text-align:center;
+  color:{_rgba_css(style['shloka_color'])}; font-size:56px; line-height:1.48; font-weight:700; }}
+</style></head><body><div class="q-txt"><div>{html.escape(hook_q)}</div></div></body></html>"""
+        y_band = (640, 1200)
+    else:
+        bg_img = _build_cutout_bg(style)
+        badge_text = f"श्रीमद्भगवद्गीता  •  अध्याय {shloka['chapter']}, श्लोक {shloka['verse']}"
+        ch_name = shloka.get("chapter_name_hi", "")
+        footer_text = f"{CHANNEL_NAME}  •  {CHANNEL_HANDLE}"
+
+        if mode == "shloka":
+            hook_text = HOOK_PILLS[(max(1, int(shloka.get("order", 1))) - 1) % len(HOOK_PILLS)]
+            hook_html = f'<div class="hook">{html.escape(hook_text)}</div>'
+            card_label = "॥ संस्कृत श्लोक ॥"
+            body_html = "<br>".join(html.escape(l) for l in shloka["sanskrit"].split("\n"))
+            body_cls = "shloka-body"
+            bottom_hint = "सरल हिंदी अर्थ आगे सुनें..."
+        elif mode == "saar":
+            hook_html = ""
+            card_label = "॥ जीवन सार (दैनिक जीवन में उपयोग) ॥"
+            body_html = html.escape(text_chunk)
+            body_cls = "meaning-body"
+            bottom_hint = "कमेंट में लिखें — जय श्री कृष्ण 🙏"
+        else:
+            hook_html = ""
+            card_label = "॥ सरल हिंदी भावार्थ ॥" if total_beats == 1 else f"॥ सरल हिंदी भावार्थ ({beat_idx}/{total_beats}) ॥"
+            body_html = html.escape(text_chunk)
+            body_cls = "meaning-body"
+            bottom_hint = "अंतिम जीवन सार आगे सुनें..." if beat_idx == total_beats else "अंतिम सार आगे देखें..."
+
+        chrome_html = f"""<!doctype html><html><head><meta charset="utf-8"><style>
+@font-face {{ font-family:'GitaSans'; src:url('{font_sans_uri}'); }}
+* {{ box-sizing:border-box; margin:0; padding:0; }}
+html, body {{ width:{WIDTH}px; height:{HEIGHT}px; overflow:hidden; background:transparent;
+  font-family:'GitaSans','Nirmala UI','Noto Sans Devanagari',sans-serif; }}
+.badge {{ position:absolute; top:155px; left:50%; transform:translateX(-50%); white-space:nowrap;
+  padding:12px 38px; border-radius:34px; background:{_rgba_css(style['badge_bg'])};
+  border:2px solid {_rgba_css(style['accent_dim'])}; color:{_rgba_css(style['accent'])}; font-size:32px; font-weight:700; }}
+.ch-name {{ position:absolute; top:232px; left:0; width:100%; text-align:center; color:#F8F1E4; font-size:34px; font-weight:700; }}
+.scene-border {{ position:absolute; left:{SCENE_X}px; top:{SCENE_Y}px; width:{SCENE_W}px; height:{SCENE_H}px;
+  border-radius:28px; border:3px solid {_rgba_css(style['accent_dim'])}; }}
+.hook {{ position:absolute; top:782px; left:50%; transform:translateX(-50%); white-space:nowrap;
+  padding:8px 30px; border-radius:22px; background:{_rgba_css(style['hook_bg'])};
+  border:2px solid {_rgba_css(style['accent'])}; color:{_rgba_css(style['hook_text'])}; font-size:27px; font-weight:700; z-index:2; }}
+.card {{ position:absolute; left:75px; top:845px; width:{WIDTH - 150}px; height:680px; border-radius:32px;
+  background:{_rgba_css(style['card_bg'])}; border:2px solid {_rgba_css(style['card_border'])};
+  display:flex; flex-direction:column; align-items:center; padding:32px 44px 26px 44px; text-align:center; }}
+.card-label {{ color:{_rgba_css(style['accent'])}; font-size:34px; font-weight:700; }}
+.div-line {{ width:300px; height:2px; background:{_rgba_css(style['accent_dim'])}; margin:16px 0 18px 0; }}
+.spacer {{ flex:1; }}
+.bottom-hint {{ color:{_rgba_css(style['footer_color'])}; font-size:26px; margin-top:12px; }}
+.footer {{ position:absolute; top:1562px; left:0; width:100%; text-align:center; color:#F5C76B; font-size:29px; font-weight:500; }}
+</style></head><body>
+  <div class="badge">{html.escape(badge_text)}</div>
+  <div class="ch-name">{html.escape(ch_name)}</div>
+  <div class="scene-border"></div>
+  {hook_html}
+  <div class="card">
+    <div class="card-label">{html.escape(card_label)}</div>
+    <div class="div-line"></div>
+    <div class="spacer"></div>
+    <div class="bottom-hint">{html.escape(bottom_hint)}</div>
+  </div>
+  <div class="footer">{html.escape(footer_text)}</div>
+</body></html>"""
+
+        text_html = f"""<!doctype html><html><head><meta charset="utf-8"><style>
+@font-face {{ font-family:'GitaSerif'; src:url('{font_serif_uri}'); }}
+@font-face {{ font-family:'GitaSans'; src:url('{font_sans_uri}'); }}
+* {{ box-sizing:border-box; margin:0; padding:0; }}
+html, body {{ width:{WIDTH}px; height:{HEIGHT}px; overflow:hidden; background:transparent;
+  font-family:'GitaSans','Nirmala UI','Noto Sans Devanagari',sans-serif; }}
+.shloka-body {{ position:absolute; left:115px; top:965px; width:{WIDTH - 230}px; height:470px;
+  display:flex; align-items:center; justify-content:center; text-align:center;
+  font-family:'GitaSerif','GitaSans','Nirmala UI',serif; color:{_rgba_css(style['shloka_color'])};
+  font-size:44px; line-height:1.58; font-weight:700; }}
+.meaning-body {{ position:absolute; left:115px; top:965px; width:{WIDTH - 230}px; height:470px;
+  display:flex; align-items:center; justify-content:center; text-align:center;
+  color:{_rgba_css(style['meaning_color'])}; font-size:38px; line-height:1.52; font-weight:700; }}
+</style></head><body><div class="{body_cls}"><div>{body_html}</div></div></body></html>"""
+        y_band = (965, 1445)
+
+    def _shot(doc: str, tag: str) -> Image.Image:
+        hf = tmp_dir / f"{mode}_{beat_idx}_{tag}.html"
+        pf = tmp_dir / f"{mode}_{beat_idx}_{tag}.png"
+        hf.write_text(doc, encoding="utf-8")
+        try:
+            subprocess.run(
+                [
+                    browser, "--headless=new", "--disable-gpu", "--hide-scrollbars",
+                    "--default-background-color=00000000", f"--window-size={WIDTH},{HEIGHT}",
+                    f"--screenshot={pf}", hf.as_uri(),
+                ],
+                check=True, capture_output=True,
+            )
+            return Image.open(pf).convert("RGBA").resize((WIDTH, HEIGHT), Image.Resampling.LANCZOS)
+        finally:
+            hf.unlink(missing_ok=True)
+            pf.unlink(missing_ok=True)
+
+    chrome_layer = _shot(chrome_html, "chrome")
+    text_layer = _shot(text_html, "text")
+    full_bg = Image.alpha_composite(bg_img, chrome_layer)
+    return full_bg, text_layer, y_band
+
+
+def render_stage_layers(
+    shloka: dict,
+    style: dict,
+    mode: str,
+    tmp_dir: Path,
+    text_chunk: str = "",
+    beat_idx: int = 1,
+    total_beats: int = 1,
+) -> tuple[Image.Image, Image.Image, list[tuple[int, int, int, int]]]:
+    """Return (bg_rgba, text_rgba, line_boxes) for animated Peacock Feather Quill writing."""
+    if not features.check("raqm"):
+        res = _render_html_only_text(shloka, style, mode, tmp_dir, text_chunk, beat_idx, total_beats)
+        if res is not None:
+            full_bg, text_layer, (y0, y1) = res
+            return full_bg, text_layer, detect_text_lines(text_layer, y0, y1)
+
+    # Pillow + libraqm path (GitHub Actions Ubuntu)
+    text_layer = Image.new("RGBA", (WIDTH, HEIGHT), (0, 0, 0, 0))
+    tdraw = ImageDraw.Draw(text_layer, "RGBA")
+    if mode == "hook":
+        bg_candidate = BACKGROUNDS_DIR / style.get("bg_file", "")
+        bg_img = Image.open(bg_candidate if bg_candidate.exists() else ASSETS_DIR / "short_bg.jpg").convert("RGBA").resize((WIDTH, HEIGHT), Image.Resampling.LANCZOS)
+        bg_img = Image.alpha_composite(bg_img, Image.new("RGBA", (WIDTH, HEIGHT), (10, 12, 24, 148)))
+        draw = ImageDraw.Draw(bg_img, "RGBA")
+        font_pill = ImageFont.truetype(FONT_SANS_BOLD, 32)
+        font_hint = ImageFont.truetype(FONT_SANS_REG, 32)
+        pill_txt = "जीवन प्रश्न • गीता उत्तर"
+        pw = draw.textbbox((0, 0), pill_txt, font=font_pill)[2]
+        draw.rounded_rectangle([(WIDTH - pw) // 2 - 38, 230, (WIDTH + pw) // 2 + 38, 300], radius=34, fill=style["hook_bg"], outline=style["accent"], width=2)
+        draw_centered_lines(draw, [pill_txt], font_pill, 244, 0, style["hook_text"])
+        draw.rounded_rectangle([85, 620, WIDTH - 85, 1220], radius=34, fill=style["card_bg"], outline=style["accent"], width=3)
+        draw_centered_lines(draw, ["श्लोक और समाधान आगे सुनें..."], font_hint, 1620, 8, style["accent"])
+        font_q, lines, spacing, total_h = fit_text_block(tdraw, get_hook_question(shloka), FONT_SANS_BOLD, WIDTH - 250, 480, 56, 36, 0.48)
+        draw_centered_lines(tdraw, lines, font_q, 680 + max(0, (480 - total_h) // 2), spacing, style["shloka_color"])
+        return bg_img, text_layer, detect_text_lines(text_layer, 630, 1210)
+
+    bg_img = create_overlay_base(shloka, style)
+    draw = ImageDraw.Draw(bg_img, "RGBA")
+    font_label = ImageFont.truetype(FONT_SANS_BOLD, 34)
+    font_hint = ImageFont.truetype(FONT_SANS_REG, 26)
+    draw.rounded_rectangle([75, 845, WIDTH - 75, 1525], radius=32, fill=style["card_bg"], outline=style["card_border"], width=2)
+    if mode == "shloka":
+        font_hook = ImageFont.truetype(FONT_SANS_BOLD, 28)
+        hook_text = HOOK_PILLS[(max(1, int(shloka.get("order", 1))) - 1) % len(HOOK_PILLS)]
+        hw = draw.textbbox((0, 0), hook_text, font=font_hook)[2]
+        draw.rounded_rectangle([(WIDTH - hw) // 2 - 28, 782, (WIDTH + hw) // 2 + 28, 830], radius=22, fill=style["hook_bg"], outline=style["accent"], width=2)
+        draw_centered_lines(draw, [hook_text], font_hook, 788, 0, style["hook_text"])
+        draw_centered_lines(draw, ["॥ संस्कृत श्लोक ॥"], font_label, 880, 8, style["accent"])
+        draw.line([(WIDTH // 2 - 140, 942), (WIDTH // 2 + 140, 942)], fill=style["accent_dim"], width=2)
+        draw_centered_lines(draw, ["सरल हिंदी अर्थ आगे सुनें..."], font_hint, 1455, 8, style["footer_color"])
+        font_s, lines, spacing, total_h = fit_text_block(tdraw, shloka["sanskrit"], FONT_SERIF_BOLD, WIDTH - 210, 420, 48, 32, 0.5)
+        draw_centered_lines(tdraw, lines, font_s, 978 + max(0, (420 - total_h) // 2), spacing, style["shloka_color"])
+    elif mode == "saar":
+        draw_centered_lines(draw, ["॥ जीवन सार (दैनिक जीवन में उपयोग) ॥"], ImageFont.truetype(FONT_SANS_BOLD, 32), 880, 8, style["accent"])
+        draw.line([(WIDTH // 2 - 200, 942), (WIDTH // 2 + 200, 942)], fill=style["accent_dim"], width=2)
+        draw_centered_lines(draw, ["कमेंट में लिखें — जय श्री कृष्ण 🙏"], font_hint, 1455, 8, style["footer_color"])
+        font_m, lines, spacing, total_h = fit_text_block(tdraw, text_chunk, FONT_SANS_BOLD, WIDTH - 200, 430, 42, 28, 0.46)
+        draw_centered_lines(tdraw, lines, font_m, 975 + max(0, (430 - total_h) // 2), spacing, style["meaning_color"])
+    else:
+        label = "॥ सरल हिंदी भावार्थ ॥" if total_beats == 1 else f"॥ सरल हिंदी भावार्थ ({beat_idx}/{total_beats}) ॥"
+        draw_mixed_centered(draw, label, font_label, ImageFont.truetype(FONT_LATIN_BOLD, 30), 880, style["accent"])
+        draw.line([(WIDTH // 2 - 160, 942), (WIDTH // 2 + 160, 942)], fill=style["accent_dim"], width=2)
+        hint = "अंतिम जीवन सार आगे सुनें..." if beat_idx == total_beats else "अंतिम सार आगे देखें..."
+        draw_centered_lines(draw, [hint], font_hint, 1455, 8, style["footer_color"])
+        font_m, lines, spacing, total_h = fit_text_block(tdraw, text_chunk, FONT_SANS_BOLD, WIDTH - 200, 440, 42, 28, 0.45)
+        draw_centered_lines(tdraw, lines, font_m, 975 + max(0, (430 - total_h) // 2), spacing, style["meaning_color"])
+    return bg_img, text_layer, detect_text_lines(text_layer, 960, 1450)
+
+
 def build_video(shloka: dict, voice: str = "hi-IN-MadhurNeural") -> Path:
     OUTPUT_DIR.mkdir(parents=True, exist_ok=True)
     order = shloka["order"]
@@ -1016,99 +1246,76 @@ def build_video(shloka: dict, voice: str = "hi-IN-MadhurNeural") -> Path:
         seg_durations.append(d_saar + tail)
 
         total_dur = sum(seg_durations)
-        total_frames = int(total_dur * 30) + 15
 
-        # Render RGBA overlays: Hook -> Shloka -> Meaning beats -> Saar
-        overlay_paths = [tmp_dir / "overlay_0_hook.png", tmp_dir / "overlay_1_shloka.png"]
-        render_hook_overlay(shloka, style, overlay_paths[0])
-        render_shloka_overlay(shloka, style, overlay_paths[1])
+        # Build animated Peacock Feather Quill stages: Hook -> Shloka -> Meaning -> Saar
+        stage_specs = [
+            ("hook", seg_durations[0], "", 1, 1, False),
+            ("shloka", seg_durations[1], "", 1, 1, True),
+        ]
         for i, beat_text in enumerate(beats):
-            op = tmp_dir / f"overlay_{i + 2}_meaning.png"
-            render_meaning_overlay(shloka, style, beat_text, i + 1, len(beats), op)
-            overlay_paths.append(op)
-        saar_op = tmp_dir / f"overlay_{len(beats) + 2}_saar.png"
-        render_saar_overlay(shloka, style, saar_text, saar_op)
-        overlay_paths.append(saar_op)
+            stage_specs.append(("meaning", seg_durations[2 + i], beat_text, i + 1, len(beats), True))
+        stage_specs.append(("saar", seg_durations[-1], saar_text, 1, 1, True))
 
-        # Build ffmpeg filter graph:
-        # Input 0: scene image -> smooth Ken Burns zoompan inside 920x490
-        # Inputs 1..N: RGBA overlays concatenated with xfade
-        # Inputs N+1..M: TTS audio segments concatenated + soft harmonic drone
-        inputs = ["-i", str(scene_path)]
-        for idx, op in enumerate(overlay_paths):
-            dur = seg_durations[idx] + (0.4 if idx < len(overlay_paths) - 1 else 0.2)
-            inputs.extend(["-loop", "1", "-t", f"{dur:.2f}", "-i", str(op)])
+        stages: list[QuillStage] = []
+        for s_mode, s_dur, s_txt, b_idx, b_tot, show_sc in stage_specs:
+            bg_rgba, text_rgba, line_boxes = render_stage_layers(
+                shloka, style, s_mode, tmp_dir, text_chunk=s_txt, beat_idx=b_idx, total_beats=b_tot
+            )
+            stages.append(
+                QuillStage(
+                    name=s_mode,
+                    duration=s_dur,
+                    bg_rgba=bg_rgba,
+                    text_rgba=text_rgba,
+                    lines=line_boxes,
+                    show_scene=show_sc,
+                )
+            )
+
+        # Mix TTS segments + soft harmonic drone into mixed_audio.wav
         audio_segments = [hook_audio, shloka_audio, *meaning_audios, saar_audio]
-        for seg_a in audio_segments:
-            inputs.extend(["-i", str(seg_a)])
-
-        n_ov = len(overlay_paths)
-        ov_chain = []
-        for idx in range(n_ov):
-            ov_chain.append(f"[{idx + 1}:v]format=rgba,fps=30[ov{idx}]")
-
-        prev = "[ov0]"
-        cum_t = seg_durations[0]
-        fade_d = 0.35
-        for idx in range(1, n_ov):
-            out_lbl = f"[ovm{idx}]"
-            offset = max(0.1, cum_t - fade_d)
-            ov_chain.append(f"{prev}[ov{idx}]xfade=transition=fade:duration={fade_d}:offset={offset:.2f}{out_lbl}")
-            prev = out_lbl
-            cum_t += seg_durations[idx]
-
-        # Audio concat
-        audio_start_idx = 1 + n_ov
-        audio_labels = []
-        audio_filters = []
-        for i in range(len(audio_segments)):
+        audio_inputs: list[str] = []
+        audio_filters: list[str] = []
+        audio_labels: list[str] = []
+        for i, seg_a in enumerate(audio_segments):
+            audio_inputs.extend(["-i", str(seg_a)])
             if i == 0:
-                audio_filters.append(f"[{audio_start_idx}:a]atrim=0:{d_hook:.2f},asetpts=PTS-STARTPTS,apad=whole_dur={d_hook:.2f}[a0]")
+                audio_filters.append(f"[0:a]atrim=0:{d_hook:.2f},asetpts=PTS-STARTPTS,apad=whole_dur={d_hook:.2f}[a0]")
             elif i == 1:
-                audio_filters.append(f"[{audio_start_idx + 1}:a]adelay=120|120,apad=pad_dur={gap}[a1]")
+                audio_filters.append(f"[1:a]adelay=120|120,apad=pad_dur={gap}[a1]")
             elif i == len(audio_segments) - 1:
-                audio_filters.append(f"[{audio_start_idx + i}:a]apad=pad_dur={tail}[a{i}]")
+                audio_filters.append(f"[{i}:a]apad=pad_dur={tail}[a{i}]")
             else:
-                audio_filters.append(f"[{audio_start_idx + i}:a]apad=pad_dur=0.20[a{i}]")
+                audio_filters.append(f"[{i}:a]apad=pad_dur=0.20[a{i}]")
             audio_labels.append(f"[a{i}]")
 
         audio_concat = "".join(audio_labels) + f"concat=n={len(audio_labels)}:v=0:a=1[voice]"
-
-        # Animated golden/theme progress bar at bottom of card (x=105..975, y=1510, h=6)
-        bar_w = 870
-        motion_mode = order % 3
-        if motion_mode == 1:
-            zp_expr = f"zoompan=z='min(zoom+0.00020,1.08)':x='(iw-iw/zoom)*on/{total_frames}':y='ih/2-(ih/zoom/2)':d={total_frames}:s={SCENE_W}x{SCENE_H}:fps=30"
-        elif motion_mode == 2:
-            zp_expr = f"zoompan=z='min(zoom+0.00020,1.08)':x='(iw-iw/zoom)*(1-on/{total_frames})':y='ih/2-(ih/zoom/2)':d={total_frames}:s={SCENE_W}x{SCENE_H}:fps=30"
-        else:
-            zp_expr = f"zoompan=z='min(zoom+0.00018,1.08)':x='iw/2-(iw/zoom/2)':y='ih/2-(ih/zoom/2)':d={total_frames}:s={SCENE_W}x{SCENE_H}:fps=30"
-
-        filter_complex = ";".join([
-            f"[0:v]scale=1840:980,{zp_expr}[scene]",
-            f"color=c=0x080D1E:s={WIDTH}x{HEIGHT}:r=30:d={total_dur:.2f}[canvas]",
-            f"[canvas][scene]overlay={SCENE_X}:{SCENE_Y}:shortest=1[bgscene]",
-            *ov_chain,
-            f"[bgscene]{prev}overlay=0:0:shortest=1[withov]",
-            f"[withov]drawbox=x=105:y=1510:w='min({bar_w},{bar_w}*t/{total_dur:.2f})':h=6:color={style['progress_hex']}@0.9:t=fill[vout]",
+        audio_fc = ";".join([
             *audio_filters,
             audio_concat,
             f"sine=frequency=130.81:sample_rate=44100:duration={total_dur:.2f},volume=0.022[d1]",
             f"sine=frequency=196.00:sample_rate=44100:duration={total_dur:.2f},volume=0.013[d2]",
             f"[d1][d2]amix=inputs=2:duration=longest,afade=t=in:st=0:d=0.6,afade=t=out:st={max(0.5, total_dur - 0.8):.2f}:d=0.8[drone]",
-            f"[voice][drone]amix=inputs=2:duration=first:normalize=0[aout]",
+            "[voice][drone]amix=inputs=2:duration=first:normalize=0[aout]",
         ])
+        mixed_audio = tmp_dir / "mixed_audio.wav"
+        subprocess.run(
+            [_resolve_ffmpeg(), "-y", *audio_inputs, "-filter_complex", audio_fc, "-map", "[aout]", "-t", f"{total_dur:.2f}", str(mixed_audio)],
+            check=True,
+            capture_output=True,
+        )
 
-        cmd = [
-            _resolve_ffmpeg(), "-y",
-            *inputs,
-            "-filter_complex", filter_complex,
-            "-map", "[vout]", "-map", "[aout]",
-            "-c:v", "libx264", "-preset", "medium", "-crf", "20", "-pix_fmt", "yuv420p",
-            "-c:a", "aac", "-b:a", "192k", "-t", f"{total_dur:.2f}",
-            str(out_mp4),
-        ]
-        subprocess.run(cmd, check=True, capture_output=True)
+        prog_hex = style["progress_hex"].replace("0x", "")
+        prog_rgb = (int(prog_hex[0:2], 16), int(prog_hex[2:4], 16), int(prog_hex[4:6], 16))
+        render_quill_video(
+            stages=stages,
+            scene_path=scene_path,
+            audio_path=mixed_audio,
+            out_mp4=out_mp4,
+            ffmpeg_bin=_resolve_ffmpeg(),
+            progress_rgb=prog_rgb,
+            motion_mode=order % 3,
+        )
 
     return out_mp4
 
