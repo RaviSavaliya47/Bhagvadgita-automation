@@ -27,78 +27,100 @@ class QuillStage:
     show_scene: bool = True
 
 
-QUILL_ASSET = Path(__file__).resolve().parent.parent / "assets" / "branding" / "peacock_quill.png"
-
-
 def build_peacock_quill_sprite() -> tuple[Image.Image, tuple[int, int]]:
     """
-    Load the real Peacock Feather Quill Pen RGBA sprite (with procedural fallback).
-    Returns (sprite_image, (tip_x, tip_y)) where (tip_x, tip_y) is the exact nib point.
+    Create a high-detail procedural Peacock Feather Quill Pen RGBA sprite
+    (ornate carved gold holder, engraved calligraphy nib, natural curved barbs,
+    and multi-ringed iridescent Morpankh eye).
+    Returns (sprite_image, (tip_x, tip_y)) where (tip_x, tip_y) is the nib point.
     """
-    if QUILL_ASSET.exists():
-        img = Image.open(QUILL_ASSET).convert("RGBA")
-        alpha = np.asarray(img)[:, :, 3]
-        rows = np.where(np.any(alpha > 40, axis=1))[0]
-        if len(rows) > 0:
-            tip_y = int(rows[-1])
-            cols = np.where(alpha[tip_y] > 40)[0]
-            tip_x = int(np.mean(cols)) if len(cols) > 0 else img.width // 2
-            return img, (tip_x, tip_y)
-
-    size = 340
+    size = 420
     img = Image.new("RGBA", (size, size), (0, 0, 0, 0))
     draw = ImageDraw.Draw(img, "RGBA")
 
-    # Nib tip at bottom-left (22, 318), shaft extending up-right to (275, 55)
-    tip = (22, 318)
-    holder_base = (52, 286)
-    holder_top = (106, 232)
-    feather_end = (278, 52)
+    # Nib tip at bottom-left, extending up-right at a graceful calligraphy slant
+    tip = (28, 392)
+    nib_base = (62, 356)
+    holder_top = (128, 286)
+    feather_end = (352, 48)
 
-    # Iridescent feather barbs (peacock green/teal/gold)
-    rng = random.Random(47)
-    for i in range(65):
-        t = 0.15 + (i / 64.0) * 0.85
-        sx = holder_top[0] + (feather_end[0] - holder_top[0]) * t
-        sy = holder_top[1] + (feather_end[1] - holder_top[1]) * t
-        barb_len = 26 + 38 * math.sin(t * math.pi)
-        ang_l = math.radians(-115 + rng.uniform(-6, 6))
-        ang_r = math.radians(25 + rng.uniform(-6, 6))
-        c_green = (24, 148, 112, 175) if i % 2 == 0 else (18, 118, 148, 165)
-        c_gold = (212, 175, 55, 130)
-        draw.line([(sx, sy), (sx + barb_len * math.cos(ang_l), sy + barb_len * math.sin(ang_l))], fill=c_green, width=2)
-        draw.line([(sx, sy), (sx + barb_len * math.cos(ang_r), sy + barb_len * math.sin(ang_r))], fill=c_green, width=2)
-        if i % 4 == 0:
-            draw.line([(sx, sy), (sx + barb_len * 0.85 * math.cos(ang_l), sy + barb_len * 0.85 * math.sin(ang_l))], fill=c_gold, width=1)
+    def _shaft_pt(t: float) -> tuple[float, float]:
+        # Gentle organic S-curve along the feather shaft
+        bx = holder_top[0] + (feather_end[0] - holder_top[0]) * t
+        by = holder_top[1] + (feather_end[1] - holder_top[1]) * t
+        curve = -12.0 * math.sin(t * math.pi)
+        return bx + curve, by + curve * 0.4
 
-    # Peacock eye (Morpankh) near the upper feather
-    eye_cx, eye_cy = 248, 82
-    draw.ellipse([eye_cx - 42, eye_cy - 32, eye_cx + 42, eye_cy + 32], fill=(204, 152, 44, 230))
-    draw.ellipse([eye_cx - 32, eye_cy - 24, eye_cx + 32, eye_cy + 24], fill=(20, 140, 110, 240))
-    draw.ellipse([eye_cx - 21, eye_cy - 16, eye_cx + 21, eye_cy + 16], fill=(14, 72, 158, 245))
-    draw.ellipse([eye_cx - 11, eye_cy - 9, eye_cx + 11, eye_cy + 9], fill=(10, 18, 48, 255))
-    draw.ellipse([eye_cx - 5, eye_cy - 5, eye_cx + 1, eye_cy + 1], fill=(255, 245, 210, 210))
+    # 1. Soft lower olive-bronze & upper emerald-gold feather barbs
+    rng = random.Random(108)
+    for i in range(110):
+        t = 0.04 + (i / 109.0) * 0.94
+        sx, sy = _shaft_pt(t)
+        envelope = math.sin(min(1.0, t * 1.05) * math.pi)
+        barb_len = 22 + 68 * envelope + rng.uniform(-5, 6)
+        ang_l = math.radians(-128 + 18 * t + rng.uniform(-4, 4))
+        ang_r = math.radians(32 - 14 * t + rng.uniform(-4, 4))
+        if t < 0.56:
+            c_l = (96, 82, 54, 185) if i % 2 == 0 else (74, 62, 40, 170)
+            c_r = (112, 94, 62, 180)
+        else:
+            c_l = (24, 138, 96, 195) if i % 2 == 0 else (34, 112, 128, 185)
+            c_r = (196, 148, 48, 185) if i % 3 == 0 else (28, 148, 102, 190)
 
-    # Cream/gold feather rachis (shaft)
-    draw.line([holder_top, feather_end], fill=(246, 232, 196, 255), width=5)
-    draw.line([holder_top, feather_end], fill=(212, 175, 55, 190), width=2)
+        for ang, col in ((ang_l, c_l), (ang_r, c_r)):
+            ex = sx + barb_len * math.cos(ang)
+            ey = sy + barb_len * math.sin(ang)
+            mx = (sx + ex) * 0.5 + 5 * math.sin(t * 6.0)
+            my = (sy + ey) * 0.5 - 4
+            draw.line([(sx, sy), (mx, my), (ex, ey)], fill=col, width=2)
 
-    # Traditional golden pen holder
-    draw.line([holder_base, holder_top], fill=(184, 134, 34, 255), width=12)
-    draw.line([holder_base, holder_top], fill=(245, 208, 108, 255), width=6)
-    # Decorative rings on holder
-    for rt in (0.15, 0.5, 0.85):
-        rx = holder_base[0] + (holder_top[0] - holder_base[0]) * rt
-        ry = holder_base[1] + (holder_top[1] - holder_base[1]) * rt
-        draw.ellipse([rx - 7, ry - 7, rx + 7, ry + 7], fill=(255, 224, 130, 255), outline=(140, 92, 16, 255), width=2)
+    # 2. Multi-ringed iridescent Peacock Eye (Morpankh)
+    eye_cx, eye_cy = _shaft_pt(0.76)
+    eye_layer = Image.new("RGBA", (size, size), (0, 0, 0, 0))
+    ed = ImageDraw.Draw(eye_layer, "RGBA")
+    cx, cy = 120, 120
+    ed.ellipse([cx - 54, cy - 42, cx + 54, cy + 42], fill=(42, 148, 92, 215))
+    ed.ellipse([cx - 46, cy - 35, cx + 46, cy + 35], fill=(168, 118, 52, 230))
+    ed.ellipse([cx - 36, cy - 27, cx + 36, cy + 27], fill=(214, 168, 72, 238))
+    ed.ellipse([cx - 27, cy - 21, cx + 27, cy + 21], fill=(16, 162, 148, 245))
+    ed.ellipse([cx - 19, cy - 15, cx + 19, cy + 15], fill=(14, 78, 178, 250))
+    ed.ellipse([cx - 11, cy - 9, cx + 11, cy + 9], fill=(12, 22, 68, 255))
+    # Subtle heart-notch at bottom of dark core + specular highlight
+    ed.ellipse([cx - 5, cy + 3, cx + 5, cy + 11], fill=(16, 162, 148, 235))
+    ed.ellipse([cx - 6, cy - 7, cx + 1, cy - 1], fill=(255, 248, 225, 195))
+    rot_eye = eye_layer.crop((cx - 60, cy - 48, cx + 60, cy + 48)).rotate(42, resample=Image.Resampling.BICUBIC, expand=True)
+    img.alpha_composite(rot_eye, (int(eye_cx - rot_eye.width // 2), int(eye_cy - rot_eye.height // 2)))
 
-    # Pointed calligraphy nib
+    # 3. Natural ivory/cream curved rachis (shaft)
+    shaft_pts = [_shaft_pt(k / 30.0) for k in range(31)]
+    draw.line(shaft_pts, fill=(238, 224, 192, 255), width=5)
+    draw.line(shaft_pts, fill=(196, 170, 122, 180), width=2)
+
+    # 4. Ornate antique-gold pen holder with filigree rings
+    draw.line([nib_base, holder_top], fill=(138, 96, 22, 255), width=15)
+    draw.line([nib_base, holder_top], fill=(214, 168, 64, 255), width=10)
+    draw.line([nib_base, holder_top], fill=(250, 224, 138, 235), width=4)
+    for rt in (0.08, 0.28, 0.50, 0.72, 0.94):
+        rx = nib_base[0] + (holder_top[0] - nib_base[0]) * rt
+        ry = nib_base[1] + (holder_top[1] - nib_base[1]) * rt
+        r = 9 if rt in (0.08, 0.94) else 7
+        draw.ellipse([rx - r, ry - r, rx + r, ry + r], fill=(236, 192, 86, 255), outline=(104, 68, 14, 255), width=2)
+
+    # 5. Engraved golden calligraphy nib with breather hole & ink slit
     draw.polygon(
-        [tip, (holder_base[0] - 5, holder_base[1] - 5), (holder_base[0] + 5, holder_base[1] + 5)],
-        fill=(238, 198, 92, 255),
-        outline=(120, 76, 14, 255),
+        [
+            tip,
+            (nib_base[0] - 9, nib_base[1] - 4),
+            (nib_base[0] - 3, nib_base[1] - 11),
+            (nib_base[0] + 11, nib_base[1] + 3),
+            (nib_base[0] + 4, nib_base[1] + 9),
+        ],
+        fill=(228, 186, 82, 255),
+        outline=(98, 64, 12, 255),
     )
-    draw.line([tip, holder_base], fill=(120, 76, 14, 220), width=2)
+    mid_nib = ((tip[0] + nib_base[0]) // 2, (tip[1] + nib_base[1]) // 2)
+    draw.line([tip, mid_nib], fill=(72, 46, 8, 240), width=2)
+    draw.ellipse([mid_nib[0] - 3, mid_nib[1] - 3, mid_nib[0] + 3, mid_nib[1] + 3], fill=(48, 30, 6, 255))
 
     return img, tip
 
