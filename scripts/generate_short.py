@@ -693,9 +693,9 @@ html, body {{
   color:{_rgba_css(style['accent'])};
   font-size:32px; font-weight:700;
 }}
-.ch-name {{
+    .ch-name {{
   position:absolute; top:232px; left:0; width:100%; text-align:center;
-  color:{_rgba_css(style['shloka_color'])}; font-size:34px; font-weight:700;
+  color:#F8F1E4; font-size:34px; font-weight:700;
 }}
 .scene-border {{
   position:absolute; left:{SCENE_X}px; top:{SCENE_Y}px;
@@ -740,7 +740,7 @@ html, body {{
 }}
 .footer {{
   position:absolute; top:1562px; left:0; width:100%; text-align:center;
-  color:{_rgba_css(style['footer_color'])}; font-size:29px; font-weight:500;
+  color:#F5C76B; font-size:29px; font-weight:500;
 }}
 </style></head><body>
   <div class="badge">{html.escape(badge_text)}</div>
@@ -784,7 +784,7 @@ html, body {{
 
 
 def _build_cutout_bg(style: dict) -> Image.Image:
-    """Load 9:16 theme background with transparent rounded cutout for the scene."""
+    """Load 9:16 theme background with consistent full-video black overlay and scene cutout."""
     bg_candidate = BACKGROUNDS_DIR / style.get("bg_file", "")
     if bg_candidate.exists():
         img = Image.open(bg_candidate).convert("RGBA").resize((WIDTH, HEIGHT), Image.Resampling.LANCZOS)
@@ -793,6 +793,9 @@ def _build_cutout_bg(style: dict) -> Image.Image:
         img = Image.open(bg_path).convert("RGBA").resize((WIDTH, HEIGHT), Image.Resampling.LANCZOS)
         tint_layer = Image.new("RGBA", (WIDTH, HEIGHT), style["bg_tint"])
         img = Image.alpha_composite(img, tint_layer)
+
+    # Consistent full-video black overlay matching the opening Hook (0.58 opacity)
+    img = Image.alpha_composite(img, Image.new("RGBA", (WIDTH, HEIGHT), (10, 12, 24, 148)))
 
     alpha = img.getchannel("A")
     alpha_draw = ImageDraw.Draw(alpha)
@@ -806,25 +809,8 @@ def _build_cutout_bg(style: dict) -> Image.Image:
 
 
 def create_overlay_base(shloka: dict, style: dict) -> Image.Image:
-    """Create RGBA background with per-video 9:16 theme image and transparent scene cutout."""
-    bg_candidate = BACKGROUNDS_DIR / style.get("bg_file", "")
-    if bg_candidate.exists():
-        img = Image.open(bg_candidate).convert("RGBA").resize((WIDTH, HEIGHT), Image.Resampling.LANCZOS)
-    else:
-        bg_path = ASSETS_DIR / "short_bg.jpg"
-        img = Image.open(bg_path).convert("RGBA").resize((WIDTH, HEIGHT), Image.Resampling.LANCZOS)
-        tint_layer = Image.new("RGBA", (WIDTH, HEIGHT), style["bg_tint"])
-        img = Image.alpha_composite(img, tint_layer)
-
-    # Punch transparent rounded cutout where the animated Ken Burns scene sits
-    alpha = img.getchannel("A")
-    alpha_draw = ImageDraw.Draw(alpha)
-    alpha_draw.rounded_rectangle(
-        [SCENE_X, SCENE_Y, SCENE_X + SCENE_W, SCENE_Y + SCENE_H],
-        radius=28,
-        fill=0,
-    )
-    img.putalpha(alpha)
+    """Create RGBA background with consistent black overlay, theme image, and scene cutout."""
+    img = _build_cutout_bg(style)
 
     draw = ImageDraw.Draw(img, "RGBA")
     # Theme-colored border around the scene cutout
@@ -858,14 +844,14 @@ def create_overlay_base(shloka: dict, style: dict) -> Image.Image:
     draw.rounded_rectangle([rx0, ry0, rx1, ry1], radius=34, fill=style["badge_bg"], outline=style["accent_dim"], width=2)
     draw_mixed_centered(draw, badge_text, font_badge_dev, font_badge_lat, ry0 + pad_y - 2, style["accent"])
 
-    # Chapter Name below badge
+    # Chapter Name below badge (light cream for crisp contrast over dark overlay)
     ch_name = shloka.get("chapter_name_hi", "")
     if ch_name:
-        draw_centered_lines(draw, [ch_name], font_ch_name, ry1 + 14, 8, style["shloka_color"])
+        draw_centered_lines(draw, [ch_name], font_ch_name, ry1 + 14, 8, (248, 241, 228))
 
     # Channel Watermark above bottom lotus
     footer_text = f"{CHANNEL_NAME}  •  {CHANNEL_HANDLE}"
-    draw_mixed_centered(draw, footer_text, font_footer_dev, font_footer_lat, 1565, style["footer_color"])
+    draw_mixed_centered(draw, footer_text, font_footer_dev, font_footer_lat, 1565, (245, 199, 107, 230))
 
     return img
 
@@ -879,7 +865,8 @@ def render_hook_overlay(shloka: dict, style: dict, out_path: Path) -> None:
         img = Image.open(bg_candidate).convert("RGBA").resize((WIDTH, HEIGHT), Image.Resampling.LANCZOS)
     else:
         img = Image.open(ASSETS_DIR / "short_bg.jpg").convert("RGBA").resize((WIDTH, HEIGHT), Image.Resampling.LANCZOS)
-    img = Image.alpha_composite(img, Image.new("RGBA", (WIDTH, HEIGHT), (10, 12, 24, 150)))
+    # Consistent full-video black overlay (same 0.58 opacity as Hook)
+    img = Image.alpha_composite(img, Image.new("RGBA", (WIDTH, HEIGHT), (10, 12, 24, 148)))
     draw = ImageDraw.Draw(img, "RGBA")
 
     font_pill = ImageFont.truetype(FONT_SANS_BOLD, 32)
