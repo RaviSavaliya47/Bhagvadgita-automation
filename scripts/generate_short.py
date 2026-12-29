@@ -360,8 +360,20 @@ async def _edge_tts_save(text: str, out_path: Path, voice: str, rate: str, pitch
 
 
 def synthesize_tts(text: str, out_path: Path, voice: str, rate: str, pitch: str, slow_fallback: bool = False) -> None:
+    import time
+    last_exc: Exception | None = None
+    for attempt in range(3):
+        try:
+            asyncio.run(_edge_tts_save(text, out_path, voice, rate, pitch))
+            return
+        except Exception as exc:
+            last_exc = exc
+            if attempt < 2:
+                time.sleep(0.8 * (attempt + 1))
+
+    exc = last_exc or RuntimeError("edge-tts failed")
     try:
-        asyncio.run(_edge_tts_save(text, out_path, voice, rate, pitch))
+        raise exc
     except Exception as exc:
         if gTTS is None:
             import wave
@@ -379,15 +391,17 @@ def synthesize_tts(text: str, out_path: Path, voice: str, rate: str, pitch: str,
         print(f"[TTS] edge-tts unavailable ({type(exc).__name__}), using gTTS fallback...")
         raw_mp3 = out_path.with_suffix(".raw.mp3")
         gTTS(text=text, lang="hi", slow=False).save(str(raw_mp3))
-        if slow_fallback:
-            subprocess.run(
-                [_resolve_ffmpeg(), "-y", "-i", str(raw_mp3), "-filter:a", "atempo=0.92", str(out_path)],
-                check=True,
-                capture_output=True,
-            )
-            raw_mp3.unlink(missing_ok=True)
-        else:
-            raw_mp3.replace(out_path)
+        tempo = "0.96" if slow_fallback else "1.02"
+        subprocess.run(
+            [
+                _resolve_ffmpeg(), "-y", "-i", str(raw_mp3),
+                "-filter:a", f"asetrate=24000*0.90,aresample=24000,atempo={tempo}",
+                str(out_path),
+            ],
+            check=True,
+            capture_output=True,
+        )
+        raw_mp3.unlink(missing_ok=True)
 
 
 def _resolve_ffmpeg() -> str:
@@ -1221,31 +1235,49 @@ def build_video(shloka: dict, voice: str = "hi-IN-MadhurNeural") -> Path:
         meaning_audios = [tmp_dir / f"meaning_{i}.mp3" for i in range(len(beats))]
         saar_audio = tmp_dir / "saar.mp3"
 
-        # 0-3s Hook + Sanskrit Shloka + Full Hindi Meaning + Practical Saar
+        # Consistent, deep, calm Rishi/Muni-style male voice throughout (hi-IN-MadhurNeural)
         pre_hook = shloka.get("hook_audio", "").strip()
         if pre_hook and Path(pre_hook).exists():
             shutil.copy2(pre_hook, hook_audio)
         else:
-            synthesize_tts(hook_question, hook_audio, voice, rate="+8%", pitch="+0Hz", slow_fallback=False)
+            synthesize_tts(hook_question, hook_audio, voice, rate="-6%", pitch="-6Hz", slow_fallback=False)
 
-        synthesize_tts(shloka["sanskrit_tts"], shloka_audio, voice, rate="-10%", pitch="-3Hz", slow_fallback=True)
+        synthesize_tts(shloka["sanskrit_tts"], shloka_audio, voice, rate="-12%", pitch="-7Hz", slow_fallback=True)
         for i, beat_text in enumerate(beats):
-            synthesize_tts(beat_text, meaning_audios[i], voice, rate="+2%", pitch="-2Hz", slow_fallback=False)
-        synthesize_tts(f"जीवन सार: {saar_text}", saar_audio, voice, rate="+2%", pitch="-1Hz", slow_fallback=False)
+            synthesize_tts(beat_text, meaning_audios[i], voice, rate="-7%", pitch="-6Hz", slow_fallback=False)
+        synthesize_tts(f"जीवन सार: {saar_text}", saar_audio, voice, rate="-8%", pitch="-6Hz", slow_fallback=False)
 
-        d_hook = min(3.4, max(2.6, get_duration(hook_audio) + 0.15))
-        d_shloka = get_duration(shloka_audio)
-        d_beats = [get_duration(p) for p in meaning_audios]
-        d_saar = get_duration(saar_audio)
+        d_hook_speech = get_duration(hook_audio)
+        d_shloka_speech = get_duration(shloka_audio)
+        d_beats_speech = [get_duration(p) for p in meaning_audios]
+        d_saar_speech = get_duration(saar_audio)
 
-        gap = 0.35
-        tail = 0.55
-        seg_durations = [d_hook, d_shloka + gap]
-        for db in d_beats:
-            seg_durations.append(db + 0.20)
-        seg_durations.append(d_saar + tail)
+        # Natural pauses: wait for speech to finish completely + pause before next section
+        fps = 30.0
+        def _align_frames(sec: float) -> float:
+            return max(1, int(round(sec * fps))) / fps
 
+        lead_in = 0.15            # brief visual settle after crossfade before speech starts
+        pause_after_hook = 0.65   # pause after hook finishes before Shloka
+        pause_after_shloka = 0.70 # pause after Shloka finishes before Arth
+        pause_between_beats = 0.45
+        pause_after_arth = 0.70   # pause after Arth finishes before Saar
+        pause_after_saar = 0.80   # calm closing breath
+
+        d_hook = _align_frames(d_hook_speech + pause_after_hook)
+        d_shloka = _align_frames(lead_in + d_shloka_speech + pause_after_shloka)
+        d_beats_seg = []
+        for idx, db in enumerate(d_beats_speech):
+            p_after = pause_after_arth if idx == len(d_beats_speech) - 1 else pause_between_beats
+            d_beats_seg.append(_align_frames(lead_in + db + p_after))
+        d_saar = _align_frames(lead_in + d_saar_speech + pause_after_saar)
+
+        seg_durations = [d_hook, d_shloka, *d_beats_seg, d_saar]
         total_dur = sum(seg_durations)
+        print(
+            f"Timing (s): Hook={d_hook:.2f}, Shloka={d_shloka:.2f}, "
+            f"Arth={[round(x, 2) for x in d_beats_seg]}, Saar={d_saar:.2f}, Total={total_dur:.2f}"
+        )
 
         # Build animated Peacock Feather Quill stages: Hook -> Shloka -> Meaning -> Saar
         stage_specs = [
@@ -1272,35 +1304,42 @@ def build_video(shloka: dict, voice: str = "hi-IN-MadhurNeural") -> Path:
                 )
             )
 
-        # Mix TTS segments + soft harmonic drone into mixed_audio.wav
+        # Mix TTS segments cleanly (no truncation!) + warm Rishi/Muni voice mastering + subtle drone
         audio_segments = [hook_audio, shloka_audio, *meaning_audios, saar_audio]
         audio_inputs: list[str] = []
         audio_filters: list[str] = []
         audio_labels: list[str] = []
-        for i, seg_a in enumerate(audio_segments):
+        for i, (seg_a, seg_d) in enumerate(zip(audio_segments, seg_durations)):
             audio_inputs.extend(["-i", str(seg_a)])
             if i == 0:
-                audio_filters.append(f"[0:a]atrim=0:{d_hook:.2f},asetpts=PTS-STARTPTS,apad=whole_dur={d_hook:.2f}[a0]")
-            elif i == 1:
-                audio_filters.append(f"[1:a]adelay=120|120,apad=pad_dur={gap}[a1]")
-            elif i == len(audio_segments) - 1:
-                audio_filters.append(f"[{i}:a]apad=pad_dur={tail}[a{i}]")
+                audio_filters.append(f"[0:a]asetpts=PTS-STARTPTS,apad=whole_dur={seg_d:.3f}[a0]")
             else:
-                audio_filters.append(f"[{i}:a]apad=pad_dur=0.20[a{i}]")
+                delay_ms = int(round(lead_in * 1000))
+                audio_filters.append(
+                    f"[{i}:a]adelay={delay_ms}|{delay_ms},asetpts=PTS-STARTPTS,apad=whole_dur={seg_d:.3f}[a{i}]"
+                )
             audio_labels.append(f"[a{i}]")
 
-        audio_concat = "".join(audio_labels) + f"concat=n={len(audio_labels)}:v=0:a=1[voice]"
+        audio_concat = "".join(audio_labels) + f"concat=n={len(audio_labels)}:v=0:a=1[voice_raw]"
+        # Subtle warm chest resonance + clear presence + gentle ancient ashram hall warmth
+        voice_master = (
+            "[voice_raw]equalizer=f=140:t=q:w=1.2:g=3.0,"
+            "equalizer=f=280:t=q:w=1.5:g=1.5,"
+            "equalizer=f=3200:t=q:w=1.5:g=1.5,"
+            "aecho=0.8:0.88:28:0.10[voice]"
+        )
         audio_fc = ";".join([
             *audio_filters,
             audio_concat,
-            f"sine=frequency=130.81:sample_rate=44100:duration={total_dur:.2f},volume=0.022[d1]",
-            f"sine=frequency=196.00:sample_rate=44100:duration={total_dur:.2f},volume=0.013[d2]",
-            f"[d1][d2]amix=inputs=2:duration=longest,afade=t=in:st=0:d=0.6,afade=t=out:st={max(0.5, total_dur - 0.8):.2f}:d=0.8[drone]",
+            voice_master,
+            f"sine=frequency=130.81:sample_rate=44100:duration={total_dur:.3f},volume=0.022[d1]",
+            f"sine=frequency=196.00:sample_rate=44100:duration={total_dur:.3f},volume=0.013[d2]",
+            f"[d1][d2]amix=inputs=2:duration=longest,afade=t=in:st=0:d=0.6,afade=t=out:st={max(0.5, total_dur - 0.8):.3f}:d=0.8[drone]",
             "[voice][drone]amix=inputs=2:duration=first:normalize=0[aout]",
         ])
         mixed_audio = tmp_dir / "mixed_audio.wav"
         subprocess.run(
-            [_resolve_ffmpeg(), "-y", *audio_inputs, "-filter_complex", audio_fc, "-map", "[aout]", "-t", f"{total_dur:.2f}", str(mixed_audio)],
+            [_resolve_ffmpeg(), "-y", *audio_inputs, "-filter_complex", audio_fc, "-map", "[aout]", "-t", f"{total_dur:.3f}", str(mixed_audio)],
             check=True,
             capture_output=True,
         )
