@@ -12,12 +12,16 @@ import argparse
 import asyncio
 import json
 import re
+import shutil
 import subprocess
 import tempfile
 from pathlib import Path
 
 import edge_tts
-from gtts import gTTS
+try:
+    from gtts import gTTS
+except ImportError:
+    gTTS = None
 from PIL import Image, ImageDraw, ImageFont
 
 ROOT_DIR = Path(__file__).resolve().parent.parent
@@ -28,11 +32,18 @@ DATA_FILE = ROOT_DIR / "data" / "shlokas.json"
 STATE_FILE = ROOT_DIR / "data" / "state.json"
 OUTPUT_DIR = ROOT_DIR / "output"
 
-FONT_SERIF_BOLD = "/usr/share/fonts/truetype/noto/NotoSerifDevanagari-Bold.ttf"
-FONT_SANS_BOLD = "/usr/share/fonts/truetype/noto/NotoSansDevanagari-Bold.ttf"
-FONT_SANS_REG = "/usr/share/fonts/truetype/noto/NotoSansDevanagari-Regular.ttf"
-FONT_LATIN_BOLD = "/usr/share/fonts/truetype/noto/NotoSans-Bold.ttf"
-FONT_LATIN_REG = "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf"
+def _pick_font(primary: str, *fallbacks: str) -> str:
+    for candidate in (primary, *fallbacks):
+        if Path(candidate).exists():
+            return candidate
+    return primary
+
+
+FONT_SERIF_BOLD = _pick_font("/usr/share/fonts/truetype/noto/NotoSerifDevanagari-Bold.ttf", "C:/Windows/Fonts/NirmalaB.ttf", "C:/Windows/Fonts/Nirmala.ttc")
+FONT_SANS_BOLD = _pick_font("/usr/share/fonts/truetype/noto/NotoSansDevanagari-Bold.ttf", "C:/Windows/Fonts/NirmalaB.ttf", "C:/Windows/Fonts/Nirmala.ttc")
+FONT_SANS_REG = _pick_font("/usr/share/fonts/truetype/noto/NotoSansDevanagari-Regular.ttf", "C:/Windows/Fonts/Nirmala.ttc")
+FONT_LATIN_BOLD = _pick_font("/usr/share/fonts/truetype/noto/NotoSans-Bold.ttf", "C:/Windows/Fonts/arialbd.ttf", "C:/Windows/Fonts/NirmalaB.ttf")
+FONT_LATIN_REG = _pick_font("/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf", "C:/Windows/Fonts/arial.ttf", "C:/Windows/Fonts/Nirmala.ttc")
 
 WIDTH, HEIGHT = 1080, 1920
 CHANNEL_HANDLE = "@gitasaarhindi-1"
@@ -298,12 +309,25 @@ def synthesize_tts(text: str, out_path: Path, voice: str, rate: str, pitch: str,
     try:
         asyncio.run(_edge_tts_save(text, out_path, voice, rate, pitch))
     except Exception as exc:
+        if gTTS is None:
+            import wave
+            print(f"[TTS] edge-tts unavailable ({type(exc).__name__}) and gTTS not installed; using silent fallback...")
+            est = max(4.0, min(10.0, len(text.split()) * 0.45))
+            wav_tmp = out_path.with_suffix(".wav")
+            with wave.open(str(wav_tmp), "wb") as wf:
+                wf.setnchannels(1)
+                wf.setsampwidth(2)
+                wf.setframerate(24000)
+                wf.writeframes(b"\x00\x00" * int(est * 24000))
+            subprocess.run([_resolve_ffmpeg(), "-y", "-i", str(wav_tmp), str(out_path)], check=True, capture_output=True)
+            wav_tmp.unlink(missing_ok=True)
+            return
         print(f"[TTS] edge-tts unavailable ({type(exc).__name__}), using gTTS fallback...")
         raw_mp3 = out_path.with_suffix(".raw.mp3")
         gTTS(text=text, lang="hi", slow=False).save(str(raw_mp3))
         if slow_fallback:
             subprocess.run(
-                ["ffmpeg", "-y", "-i", str(raw_mp3), "-filter:a", "atempo=0.92", str(out_path)],
+                [_resolve_ffmpeg(), "-y", "-i", str(raw_mp3), "-filter:a", "atempo=0.92", str(out_path)],
                 check=True,
                 capture_output=True,
             )
@@ -312,15 +336,33 @@ def synthesize_tts(text: str, out_path: Path, voice: str, rate: str, pitch: str,
             raw_mp3.replace(out_path)
 
 
+def _resolve_ffmpeg() -> str:
+    found = shutil.which("ffmpeg")
+    if found:
+        return found
+    try:
+        import imageio_ffmpeg
+        return imageio_ffmpeg.get_ffmpeg_exe()
+    except ImportError:
+        return "ffmpeg"
+
+
 def get_duration(media_path: Path) -> float:
-    cmd = [
-        "ffprobe", "-v", "error",
-        "-show_entries", "format=duration",
-        "-of", "default=noprint_wrappers=1:nokey=1",
-        str(media_path),
-    ]
-    res = subprocess.run(cmd, capture_output=True, text=True, check=True)
-    return float(res.stdout.strip())
+    ffprobe = shutil.which("ffprobe")
+    if ffprobe:
+        cmd = [
+            ffprobe, "-v", "error",
+            "-show_entries", "format=duration",
+            "-of", "default=noprint_wrappers=1:nokey=1",
+            str(media_path),
+        ]
+        res = subprocess.run(cmd, capture_output=True, text=True, check=True)
+        return float(res.stdout.strip())
+    res = subprocess.run([_resolve_ffmpeg(), "-i", str(media_path)], capture_output=True, text=True, errors="replace")
+    m = re.search(r"Duration:\s*(\d+):(\d+):(\d+(?:\.\d+)?)", res.stderr)
+    if not m:
+        raise RuntimeError(f"Could not determine duration of {media_path}")
+    return int(m.group(1)) * 3600 + int(m.group(2)) * 60 + float(m.group(3))
 
 
 def _is_devanagari(ch: str) -> bool:
@@ -695,7 +737,7 @@ def build_video(shloka: dict, voice: str = "hi-IN-MadhurNeural") -> Path:
         ])
 
         cmd = [
-            "ffmpeg", "-y",
+            _resolve_ffmpeg(), "-y",
             *inputs,
             "-filter_complex", filter_complex,
             "-map", "[vout]", "-map", "[aout]",
