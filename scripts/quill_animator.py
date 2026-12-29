@@ -125,10 +125,10 @@ def detect_text_lines(text_rgba: Image.Image, y_min: int, y_max: int) -> list[tu
         if len(cols) > 0:
             lines.append((y_min + start_r, y_max, int(cols[0]), int(cols[-1])))
 
-    # Merge tiny diacritic/matra rows that are within 14px of a main line
+    # Merge tiny diacritic/matra rows that are within 4px of a main line
     merged: list[tuple[int, int, int, int]] = []
     for box in lines:
-        if merged and box[0] - merged[-1][1] <= 14:
+        if merged and box[0] - merged[-1][1] <= 4:
             py0, py1, px0, px1 = merged[-1]
             merged[-1] = (py0, box[1], min(px0, box[2]), max(px1, box[3]))
         else:
