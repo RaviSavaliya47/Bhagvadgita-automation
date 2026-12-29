@@ -22,6 +22,7 @@ from PIL import Image, ImageDraw, ImageFont
 
 ROOT_DIR = Path(__file__).resolve().parent.parent
 ASSETS_DIR = ROOT_DIR / "assets" / "branding"
+BACKGROUNDS_DIR = ROOT_DIR / "assets" / "backgrounds"
 SCENES_DIR = ROOT_DIR / "assets" / "scenes"
 DATA_FILE = ROOT_DIR / "data" / "shlokas.json"
 STATE_FILE = ROOT_DIR / "data" / "state.json"
@@ -50,10 +51,11 @@ SAFFRON = (232, 122, 62)
 CARD_BG = (10, 15, 36, 226)
 CARD_BORDER = (212, 175, 55, 185)
 
-# 5 distinct devotional theme styles (paired with 6 scene images => 30 unique combinations)
+# 10 distinct devotional theme styles paired with 9:16 backgrounds & 16 scene artworks
 THEME_STYLES = [
     {
-        "name": "midnight_gold",
+        "name": "midnight_indigo_gold",
+        "bg_file": "01_Midnight_Indigo_Sacred_Gold.jpg",
         "bg_tint": (8, 13, 30, 80),
         "badge_bg": (14, 20, 48, 235),
         "card_bg": (10, 15, 36, 228),
@@ -68,7 +70,8 @@ THEME_STYLES = [
         "progress_hex": "0xF5C76B",
     },
     {
-        "name": "royal_maroon",
+        "name": "royal_maroon_gold",
+        "bg_file": "02_Royal_Maroon_Temple_Gold.jpg",
         "bg_tint": (42, 8, 14, 150),
         "badge_bg": (58, 12, 20, 238),
         "card_bg": (40, 9, 15, 232),
@@ -84,6 +87,7 @@ THEME_STYLES = [
     },
     {
         "name": "vrindavan_emerald",
+        "bg_file": "03_Vrindavan_Emerald_Peacock.jpg",
         "bg_tint": (6, 32, 28, 155),
         "badge_bg": (8, 42, 36, 238),
         "card_bg": (7, 30, 26, 232),
@@ -98,7 +102,8 @@ THEME_STYLES = [
         "progress_hex": "0x64D2B9",
     },
     {
-        "name": "sacred_saffron",
+        "name": "sacred_saffron_amber",
+        "bg_file": "04_Sacred_Saffron_Dawn_Amber.jpg",
         "bg_tint": (48, 20, 6, 155),
         "badge_bg": (62, 26, 8, 238),
         "card_bg": (44, 18, 6, 232),
@@ -113,7 +118,8 @@ THEME_STYLES = [
         "progress_hex": "0xFFBC5C",
     },
     {
-        "name": "twilight_lotus",
+        "name": "twilight_violet_lotus",
+        "bg_file": "05_Twilight_Violet_Lotus.jpg",
         "bg_tint": (26, 10, 44, 155),
         "badge_bg": (38, 14, 62, 238),
         "card_bg": (26, 10, 42, 232),
@@ -126,6 +132,86 @@ THEME_STYLES = [
         "hook_text": (255, 255, 255),
         "footer_color": (244, 196, 206, 225),
         "progress_hex": "0xF4C4CE",
+    },
+    {
+        "name": "antique_gita_parchment",
+        "bg_file": "06_Antique_Gita_Parchment.jpg",
+        "bg_tint": (244, 236, 216, 40),
+        "badge_bg": (244, 236, 216, 240),
+        "card_bg": (244, 236, 216, 236),
+        "card_border": (201, 154, 46, 220),
+        "accent": (200, 75, 17),
+        "accent_dim": (201, 154, 46),
+        "shloka_color": (107, 29, 29),
+        "meaning_color": (30, 30, 30),
+        "hook_bg": (200, 75, 17, 245),
+        "hook_text": (255, 255, 255),
+        "footer_color": (107, 29, 29, 230),
+        "progress_hex": "0xC84B11",
+    },
+    {
+        "name": "yamuna_night_fireflies",
+        "bg_file": "07_Yamuna_Night_Fireflies.jpg",
+        "bg_tint": (5, 19, 36, 120),
+        "badge_bg": (8, 28, 52, 238),
+        "card_bg": (6, 22, 42, 230),
+        "card_border": (245, 208, 112, 195),
+        "accent": (245, 208, 112),
+        "accent_dim": (130, 195, 230),
+        "shloka_color": (244, 249, 255),
+        "meaning_color": (255, 255, 255),
+        "hook_bg": (196, 98, 28, 245),
+        "hook_text": (255, 255, 255),
+        "footer_color": (245, 208, 112, 225),
+        "progress_hex": "0xF5D070",
+    },
+    {
+        "name": "sacred_ash_rudraksha",
+        "bg_file": "08_Sacred_Ash_Rudraksha_Bronze.jpg",
+        "bg_tint": (20, 18, 16, 120),
+        "badge_bg": (34, 28, 22, 238),
+        "card_bg": (24, 20, 18, 232),
+        "card_border": (218, 168, 92, 195),
+        "accent": (232, 186, 114),
+        "accent_dim": (188, 134, 68),
+        "shloka_color": (250, 243, 232),
+        "meaning_color": (255, 255, 255),
+        "hook_bg": (176, 86, 32, 245),
+        "hook_text": (255, 255, 255),
+        "footer_color": (232, 186, 114, 225),
+        "progress_hex": "0xE8BA72",
+    },
+    {
+        "name": "golden_sunrise_sanctum",
+        "bg_file": "09_Golden_Sunrise_Sanctum.jpg",
+        "bg_tint": (26, 16, 6, 120),
+        "badge_bg": (44, 26, 10, 238),
+        "card_bg": (32, 20, 8, 230),
+        "card_border": (255, 204, 96, 205),
+        "accent": (255, 210, 108),
+        "accent_dim": (224, 158, 58),
+        "shloka_color": (255, 246, 228),
+        "meaning_color": (255, 255, 255),
+        "hook_bg": (208, 92, 22, 245),
+        "hook_text": (255, 255, 255),
+        "footer_color": (255, 210, 108, 230),
+        "progress_hex": "0xFFD26C",
+    },
+    {
+        "name": "celestial_krishna_blue",
+        "bg_file": "10_Celestial_Krishna_Blue.jpg",
+        "bg_tint": (7, 16, 42, 120),
+        "badge_bg": (12, 26, 68, 238),
+        "card_bg": (9, 20, 52, 230),
+        "card_border": (160, 210, 255, 195),
+        "accent": (245, 204, 116),
+        "accent_dim": (136, 190, 245),
+        "shloka_color": (244, 248, 255),
+        "meaning_color": (255, 255, 255),
+        "hook_bg": (32, 102, 188, 245),
+        "hook_text": (255, 255, 255),
+        "footer_color": (245, 204, 116, 225),
+        "progress_hex": "0xF5CC74",
     },
 ]
 
@@ -378,12 +464,15 @@ def split_meaning_beats(text: str) -> list[str]:
 
 
 def create_overlay_base(shloka: dict, style: dict) -> Image.Image:
-    """Create RGBA background with per-video theme tint and transparent scene cutout."""
-    bg_path = ASSETS_DIR / "short_bg.jpg"
-    img = Image.open(bg_path).convert("RGBA").resize((WIDTH, HEIGHT), Image.Resampling.LANCZOS)
-
-    tint_layer = Image.new("RGBA", (WIDTH, HEIGHT), style["bg_tint"])
-    img = Image.alpha_composite(img, tint_layer)
+    """Create RGBA background with per-video 9:16 theme image and transparent scene cutout."""
+    bg_candidate = BACKGROUNDS_DIR / style.get("bg_file", "")
+    if bg_candidate.exists():
+        img = Image.open(bg_candidate).convert("RGBA").resize((WIDTH, HEIGHT), Image.Resampling.LANCZOS)
+    else:
+        bg_path = ASSETS_DIR / "short_bg.jpg"
+        img = Image.open(bg_path).convert("RGBA").resize((WIDTH, HEIGHT), Image.Resampling.LANCZOS)
+        tint_layer = Image.new("RGBA", (WIDTH, HEIGHT), style["bg_tint"])
+        img = Image.alpha_composite(img, tint_layer)
 
     # Punch transparent rounded cutout where the animated Ken Burns scene sits
     alpha = img.getchannel("A")
