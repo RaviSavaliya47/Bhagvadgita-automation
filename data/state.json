@@ -1,8 +1,9 @@
 {
-  "next_order": 4,
+  "next_order": 5,
   "completed_orders": [
     1,
     2,
-    3
+    3,
+    4
   ]
 }
