@@ -138,7 +138,17 @@ def upload_short(
             print(f"Upload progress: {int(status.progress() * 100)}%")
 
     video_id = response["id"]
-    print(f"Uploaded successfully: https://youtube.com/shorts/{video_id}")
+    actual_status = response.get("status", {})
+    actual_privacy = actual_status.get("privacyStatus", "unknown")
+    rejection = actual_status.get("rejectionReason")
+    print(f"Uploaded successfully: https://youtube.com/shorts/{video_id} (privacyStatus={actual_privacy})")
+    if privacy_status == "public" and actual_privacy != "public":
+        print(
+            "WARNING: YouTube overrode privacyStatus to "
+            f"'{actual_privacy}' (rejectionReason={rejection}). "
+            "If your Google Cloud OAuth app is unverified/in Testing mode, "
+            "YouTube locks API uploads to private until verified or manually made public in YouTube Studio."
+        )
 
     if thumb_path is not None:
         set_thumbnail(youtube, video_id, thumb_path)
