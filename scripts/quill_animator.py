@@ -264,49 +264,10 @@ def _composite_quill_and_text(
 
     rgb = frame[:, :, :3].astype(np.float32)
 
-    # Progressive feathered ink reveal + synchronized quill tip
+    # Display full shaped text cleanly (character-by-character & quill pen animation removed)
     text_arr = np.asarray(stage.text_rgba, dtype=np.float32)
-    lines = stage.lines
-    write_p = min(1.0, max(0.0, write_p))
-
-    tip_x, tip_y = None, None
-    if lines:
-        lengths = [max(20, x1 - x0) for (_, _, x0, x1) in lines]
-        total_len = float(sum(lengths))
-        target_len = write_p * total_len
-
-        mask = np.zeros((HEIGHT, WIDTH), dtype=np.float32)
-        acc = 0.0
-        for idx, (y0, y1, x0, x1) in enumerate(lines):
-            ln = float(lengths[idx])
-            y_pad_top = max(0, y0 - 12)
-            y_pad_bot = min(HEIGHT, y1 + 12)
-            if target_len >= acc + ln:
-                mask[y_pad_top:y_pad_bot, max(0, x0 - 12):min(WIDTH, x1 + 16)] = 1.0
-            elif target_len > acc:
-                frac = (target_len - acc) / ln
-                cur_x = int(x0 + frac * ln)
-                if cur_x > x0:
-                    mask[y_pad_top:y_pad_bot, max(0, x0 - 12):cur_x] = 1.0
-                f_end = min(WIDTH, cur_x + 28)
-                if f_end > cur_x:
-                    ramp = np.linspace(1.0, 0.0, f_end - cur_x, dtype=np.float32)[None, :]
-                    mask[y_pad_top:y_pad_bot, cur_x:f_end] = np.maximum(
-                        mask[y_pad_top:y_pad_bot, cur_x:f_end], ramp
-                    )
-                tip_x = cur_x
-                tip_y = int((y0 + y1) * 0.52 + 2.5 * math.sin(t_sec * 16.0))
-                break
-            acc += ln
-
-        if write_p >= 1.0:
-            mask[:, :] = 1.0
-            ly0, ly1, lx0, lx1 = lines[-1]
-            tip_x = min(WIDTH - 40, lx1 + 14)
-            tip_y = int((ly0 + ly1) * 0.52 + 1.5 * math.sin(t_sec * 3.0))
-
-        t_alpha = (text_arr[:, :, 3:4] / 255.0) * mask[:, :, None]
-        rgb = rgb * (1.0 - t_alpha) + text_arr[:, :, :3] * t_alpha
+    t_alpha = text_arr[:, :, 3:4] / 255.0
+    rgb = rgb * (1.0 - t_alpha) + text_arr[:, :, :3] * t_alpha
 
     # Subtle floating golden dust particles
     for px0, py0, spd_x, spd_y, rad in particles:
@@ -320,31 +281,6 @@ def _composite_quill_and_text(
                 0,
                 255,
             )
-
-    # Golden ink-flow glow + Peacock Feather Quill Pen (only visible when speech is active)
-    if quill_vis > 0.01 and tip_x is not None and tip_y is not None:
-        # Smoothstep ease for graceful entrance (drop-in) & exit (lift-away)
-        ease = quill_vis * quill_vis * (3.0 - 2.0 * quill_vis)
-        anim_x = tip_x + int(18.0 * (1.0 - ease))
-        anim_y = tip_y - int(30.0 * (1.0 - ease))
-
-        gh, gw = glow_arr.shape[:2]
-        gx0, gy0 = anim_x - gw // 2, anim_y - gh // 2
-        sx0, sy0 = max(0, gx0), max(0, gy0)
-        sx1, sy1 = min(WIDTH, gx0 + gw), min(HEIGHT, gy0 + gh)
-        if sx1 > sx0 and sy1 > sy0:
-            gs = glow_arr[sy0 - gy0:sy1 - gy0, sx0 - gx0:sx1 - gx0]
-            ga = (gs[:, :, 3:4] / 255.0) * (0.85 if write_p < 1.0 else 0.40) * ease
-            rgb[sy0:sy1, sx0:sx1] = rgb[sy0:sy1, sx0:sx1] * (1.0 - ga) + gs[:, :, :3] * ga
-
-        qh, qw = quill_arr.shape[:2]
-        qx0, qy0 = anim_x - quill_tip[0], anim_y - quill_tip[1]
-        dx0, dy0 = max(0, qx0), max(0, qy0)
-        dx1, dy1 = min(WIDTH, qx0 + qw), min(HEIGHT, qy0 + qh)
-        if dx1 > dx0 and dy1 > dy0:
-            qs = quill_arr[dy0 - qy0:dy1 - qy0, dx0 - qx0:dx1 - qx0]
-            qa = (qs[:, :, 3:4] / 255.0) * ease
-            rgb[dy0:dy1, dx0:dx1] = rgb[dy0:dy1, dx0:dx1] * (1.0 - qa) + qs[:, :, :3] * qa
 
     # Thin golden progress bar at bottom
     bar_w = int(870 * min(1.0, max(0.0, total_progress)))

@@ -267,24 +267,40 @@ SAAR_BY_THEME = {
 
 
 def get_hook_question(shloka: dict) -> str:
+    """Return a unique, verse-specific hook question derived from the chapter & verse."""
     if shloka.get("hook_question"):
         return shloka["hook_question"].strip()
     curated = get_curated_entry(shloka)
     if curated:
         return curated[0]
-    theme = shloka.get("theme", "kurukshetra_chariot")
-    options = HOOK_QUESTIONS_BY_THEME.get(theme, HOOK_QUESTIONS_BY_THEME["kurukshetra_chariot"])
-    return options[(max(1, int(shloka.get("order", 1))) - 1) % len(options)]
+    meaning = clean_hindi_meaning(shloka.get("hindi_meaning", ""))
+    ch = shloka["chapter"]
+    vs = shloka["verse"]
+    ch_name = shloka.get("chapter_name_hi", f"अध्याय {ch}")
+    clause = re.split(r"[।?!,]", meaning)[0].strip()
+    if len(clause) > 46:
+        clause = clause[:46].rsplit(" ", 1)[0]
+    if clause:
+        return f"गीता {ch}.{vs}: \"{clause}\" — श्रीकृष्ण का क्या संदेश है?"
+    return f"गीता अध्याय {ch}, श्लोक {vs} ({ch_name}) का असली संदेश क्या है?"
 
 
 def get_saar_text(shloka: dict) -> str:
+    """Return a unique, verse-specific Jivan Saar derived from the chapter & verse."""
     if shloka.get("saar"):
         return shloka["saar"].strip()
     curated = get_curated_entry(shloka)
     if curated:
         return curated[1]
-    theme = shloka.get("theme", "kurukshetra_chariot")
-    return SAAR_BY_THEME.get(theme, SAAR_BY_THEME["kurukshetra_chariot"])
+    meaning = clean_hindi_meaning(shloka.get("hindi_meaning", ""))
+    ch = shloka["chapter"]
+    vs = shloka["verse"]
+    ch_name = shloka.get("chapter_name_hi", f"अध्याय {ch}")
+    sentences = [s.strip() for s in re.split(r"[।?!]", meaning) if s.strip()]
+    core = sentences[-1] if sentences else meaning
+    if len(core) > 110:
+        core = core[:110].rsplit(" ", 1)[0]
+    return f"अध्याय {ch}.{vs} ({ch_name}) की सीख: {core} — इसे अपने दैनिक जीवन में अपनाएं।"
 
 
 HOOK_PILLS = [
