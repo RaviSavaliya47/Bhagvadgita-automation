@@ -121,6 +121,16 @@ def pick_ab_variant(order: int) -> str:
     return "A" if order % 2 == 1 else "B"
 
 
+import re
+
+
+def _clean_meaning(text: str) -> str:
+    cleaned = re.sub(r"।{2,}", "।", text.strip())
+    cleaned = cleaned.replace(" -- ", " — ").replace("--", "—")
+    cleaned = re.sub(r"(\S+)\?\s+(?=[^\s])", r"\1, ", cleaned)
+    return re.sub(r"\s{2,}", " ", cleaned).strip()
+
+
 def build_metadata(shloka: dict, ab_variant: str | None = None) -> dict:
     ch = shloka["chapter"]
     vs = shloka["verse"]
@@ -128,7 +138,7 @@ def build_metadata(shloka: dict, ab_variant: str | None = None) -> dict:
     variant = ab_variant or pick_ab_variant(order)
     ch_name = shloka.get("chapter_name_hi", f"अध्याय {ch}")
     sanskrit = shloka["sanskrit"].strip()
-    meaning = shloka["hindi_meaning"].strip()
+    meaning = _clean_meaning(shloka["hindi_meaning"])
 
     curated = get_curated_entry(shloka)
     if variant == "A" and curated:
@@ -143,18 +153,12 @@ def build_metadata(shloka: dict, ab_variant: str | None = None) -> dict:
     if len(title) > 96:
         title = f"Bhagavad Gita {ch}.{vs} ({ch_name}) 🙏 | Hindi Meaning #shorts #bhagavadgita"
 
-    saar_line = curated[1] if curated else ""
-    saar_block = f"\n॥ जीवन सार ॥\n{saar_line}\n" if saar_line else ""
-
     description = (
-        f"Bhagavad Gita Chapter {ch} Verse {vs} ({ch_name}) | Krishna Motivational Status & Hindi Meaning 🙏\n"
-        f"श्रीमद्भगवद्गीता अध्याय {ch} श्लोक {vs} — संस्कृत श्लोक, हिंदी अर्थ और जीवन सार।\n\n"
+        f"Bhagavad Gita Chapter {ch} Verse {vs} ({ch_name}) | Krishna Motivational Status & Hindi Meaning 🙏\n\n"
         f"॥ संस्कृत श्लोक ॥\n{sanskrit}\n\n"
-        f"॥ सरल हिंदी भावार्थ ॥\n{meaning}\n"
-        f"{saar_block}\n"
+        f"॥ सरल हिंदी भावार्थ ॥\n{meaning}\n\n"
         f"💬 कमेंट में लिखें: जय श्री कृष्ण 🙏\n"
-        f"🔔 रोज़ाना गीता सार Shorts के लिए Subscribe करें: https://www.youtube.com/@gitasaarhindi-1\n\n"
-        f"Keywords: krishna motivational status, gita gyan, bhagavad gita updesh in hindi, karma quotes in hindi\n"
+        f"🔔 रोज़ाना गीता सार Shorts: https://www.youtube.com/@gitasaarhindi-1\n\n"
         f"#BhagavadGita #Shorts #KrishnaVaani #GitaUpdesh #GitaSaarHindi #SanatanDharma"
     )
 

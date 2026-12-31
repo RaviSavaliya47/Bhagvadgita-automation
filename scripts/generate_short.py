@@ -541,14 +541,24 @@ def fit_text_block(
     return font, lines, spacing, total_h
 
 
-def split_meaning_beats(text: str) -> list[str]:
-    """Split Hindi meaning into 2 punchy visual beats for higher Shorts retention."""
-    words = text.split()
-    if len(words) < 16:
-        return [text]
+def clean_hindi_meaning(text: str) -> str:
+    """Fix common OCR punctuation artifacts in shloka Hindi meanings."""
+    cleaned = text.strip()
+    cleaned = re.sub(r"।{2,}", "।", cleaned)
+    cleaned = cleaned.replace(" -- ", " — ").replace("--", "—")
+    # Mis-OCR'd '?' inside declarative Hindi clauses (e.g., 'अधिकार है? फल में')
+    cleaned = re.sub(r"(\S+)\?\s+(?=[^\s])", r"\1, ", cleaned)
+    return re.sub(r"\s{2,}", " ", cleaned).strip()
 
-    # Try splitting on sentence punctuation near the middle
-    parts = re.split(r"(?<=[।?!])\s+", text.strip())
+
+def split_meaning_beats(text: str) -> list[str]:
+    """Keep complete Hindi meaning on 1 clean card unless it exceeds 40 words."""
+    cleaned = clean_hindi_meaning(text)
+    words = cleaned.split()
+    if len(words) <= 40:
+        return [cleaned]
+
+    parts = re.split(r"(?<=[।?!])\s+", cleaned)
     if len(parts) >= 2:
         mid = len(parts) // 2
         b1 = " ".join(parts[:mid]).strip()
@@ -556,7 +566,6 @@ def split_meaning_beats(text: str) -> list[str]:
         if b1 and b2:
             return [b1, b2]
 
-    # Fallback: split cleanly at midpoint word
     mid_w = len(words) // 2
     return [" ".join(words[:mid_w]), " ".join(words[mid_w:])]
 
