@@ -25,6 +25,7 @@ except ImportError:
     gTTS = None
 from PIL import Image, ImageDraw, ImageFont, features
 from quill_animator import QuillStage, detect_text_lines, render_quill_video
+from seo_metadata import get_curated_entry
 
 ROOT_DIR = Path(__file__).resolve().parent.parent
 ASSETS_DIR = ROOT_DIR / "assets" / "branding"
@@ -268,6 +269,9 @@ SAAR_BY_THEME = {
 def get_hook_question(shloka: dict) -> str:
     if shloka.get("hook_question"):
         return shloka["hook_question"].strip()
+    curated = get_curated_entry(shloka)
+    if curated:
+        return curated[0]
     theme = shloka.get("theme", "kurukshetra_chariot")
     options = HOOK_QUESTIONS_BY_THEME.get(theme, HOOK_QUESTIONS_BY_THEME["kurukshetra_chariot"])
     return options[(max(1, int(shloka.get("order", 1))) - 1) % len(options)]
@@ -276,6 +280,9 @@ def get_hook_question(shloka: dict) -> str:
 def get_saar_text(shloka: dict) -> str:
     if shloka.get("saar"):
         return shloka["saar"].strip()
+    curated = get_curated_entry(shloka)
+    if curated:
+        return curated[1]
     theme = shloka.get("theme", "kurukshetra_chariot")
     return SAAR_BY_THEME.get(theme, SAAR_BY_THEME["kurukshetra_chariot"])
 
@@ -987,30 +994,27 @@ def _render_html_only_text(
     font_sans_uri = Path(FONT_SANS_BOLD).as_uri() if Path(FONT_SANS_BOLD).exists() else ""
 
     if mode == "hook":
-        bg_candidate = BACKGROUNDS_DIR / style.get("bg_file", "")
-        if bg_candidate.exists():
-            bg_img = Image.open(bg_candidate).convert("RGBA").resize((WIDTH, HEIGHT), Image.Resampling.LANCZOS)
-        else:
-            bg_img = Image.open(ASSETS_DIR / "short_bg.jpg").convert("RGBA").resize((WIDTH, HEIGHT), Image.Resampling.LANCZOS)
-        bg_img = Image.alpha_composite(bg_img, Image.new("RGBA", (WIDTH, HEIGHT), (10, 12, 24, 148)))
-
+        bg_img = _build_cutout_bg(style)
         hook_q = get_hook_question(shloka)
         chrome_html = f"""<!doctype html><html><head><meta charset="utf-8"><style>
 @font-face {{ font-family:'GitaSans'; src:url('{font_sans_uri}'); }}
 * {{ box-sizing:border-box; margin:0; padding:0; }}
 html, body {{ width:{WIDTH}px; height:{HEIGHT}px; overflow:hidden; background:transparent;
   font-family:'GitaSans','Nirmala UI','Noto Sans Devanagari',sans-serif; }}
-.pill {{ position:absolute; top:230px; left:50%; transform:translateX(-50%); white-space:nowrap;
+.pill {{ position:absolute; top:200px; left:50%; transform:translateX(-50%); white-space:nowrap;
   padding:14px 38px; border-radius:36px; background:{_rgba_css(style['hook_bg'])};
   border:2px solid {_rgba_css(style['accent'])}; color:{_rgba_css(style['hook_text'])};
   font-size:32px; font-weight:700; }}
-.q-card {{ position:absolute; left:85px; top:620px; width:{WIDTH - 170}px; height:600px;
+.scene-border {{ position:absolute; left:{SCENE_X}px; top:{SCENE_Y}px; width:{SCENE_W}px; height:{SCENE_H}px;
+  border-radius:28px; border:3px solid {_rgba_css(style['accent_dim'])}; }}
+.q-card {{ position:absolute; left:75px; top:845px; width:{WIDTH - 150}px; height:640px;
   border-radius:34px; background:{_rgba_css(style['card_bg'])};
   border:3px solid {_rgba_css(style['accent'])}; }}
-.hint {{ position:absolute; top:1620px; left:0; width:100%; text-align:center;
+.hint {{ position:absolute; top:1555px; left:0; width:100%; text-align:center;
   color:{_rgba_css(style['accent'])}; font-size:32px; font-weight:600; }}
 </style></head><body>
   <div class="pill">जीवन प्रश्न • गीता उत्तर</div>
+  <div class="scene-border"></div>
   <div class="q-card"></div>
   <div class="hint">श्लोक और समाधान आगे सुनें...</div>
 </body></html>"""
@@ -1019,11 +1023,11 @@ html, body {{ width:{WIDTH}px; height:{HEIGHT}px; overflow:hidden; background:tr
 * {{ box-sizing:border-box; margin:0; padding:0; }}
 html, body {{ width:{WIDTH}px; height:{HEIGHT}px; overflow:hidden; background:transparent;
   font-family:'GitaSans','Nirmala UI','Noto Sans Devanagari',sans-serif; }}
-.q-txt {{ position:absolute; left:135px; top:640px; width:{WIDTH - 270}px; height:560px;
+.q-txt {{ position:absolute; left:115px; top:875px; width:{WIDTH - 230}px; height:580px;
   display:flex; align-items:center; justify-content:center; text-align:center;
-  color:{_rgba_css(style['shloka_color'])}; font-size:56px; line-height:1.48; font-weight:700; }}
+  color:{_rgba_css(style['shloka_color'])}; font-size:50px; line-height:1.48; font-weight:700; }}
 </style></head><body><div class="q-txt"><div>{html.escape(hook_q)}</div></div></body></html>"""
-        y_band = (640, 1200)
+        y_band = (875, 1465)
     else:
         bg_img = _build_cutout_bg(style)
         badge_text = f"श्रीमद्भगवद्गीता  •  अध्याय {shloka['chapter']}, श्लोक {shloka['verse']}"
@@ -1146,21 +1150,20 @@ def render_stage_layers(
     text_layer = Image.new("RGBA", (WIDTH, HEIGHT), (0, 0, 0, 0))
     tdraw = ImageDraw.Draw(text_layer, "RGBA")
     if mode == "hook":
-        bg_candidate = BACKGROUNDS_DIR / style.get("bg_file", "")
-        bg_img = Image.open(bg_candidate if bg_candidate.exists() else ASSETS_DIR / "short_bg.jpg").convert("RGBA").resize((WIDTH, HEIGHT), Image.Resampling.LANCZOS)
-        bg_img = Image.alpha_composite(bg_img, Image.new("RGBA", (WIDTH, HEIGHT), (10, 12, 24, 148)))
+        bg_img = _build_cutout_bg(style)
         draw = ImageDraw.Draw(bg_img, "RGBA")
+        draw.rounded_rectangle([SCENE_X, SCENE_Y, SCENE_X + SCENE_W, SCENE_Y + SCENE_H], radius=28, outline=style["accent_dim"], width=3)
         font_pill = ImageFont.truetype(FONT_SANS_BOLD, 32)
         font_hint = ImageFont.truetype(FONT_SANS_REG, 32)
         pill_txt = "जीवन प्रश्न • गीता उत्तर"
         pw = draw.textbbox((0, 0), pill_txt, font=font_pill)[2]
-        draw.rounded_rectangle([(WIDTH - pw) // 2 - 38, 230, (WIDTH + pw) // 2 + 38, 300], radius=34, fill=style["hook_bg"], outline=style["accent"], width=2)
-        draw_centered_lines(draw, [pill_txt], font_pill, 244, 0, style["hook_text"])
-        draw.rounded_rectangle([85, 620, WIDTH - 85, 1220], radius=34, fill=style["card_bg"], outline=style["accent"], width=3)
-        draw_centered_lines(draw, ["श्लोक और समाधान आगे सुनें..."], font_hint, 1620, 8, style["accent"])
-        font_q, lines, spacing, total_h = fit_text_block(tdraw, get_hook_question(shloka), FONT_SANS_BOLD, WIDTH - 250, 480, 56, 36, 0.48)
-        draw_centered_lines(tdraw, lines, font_q, 680 + max(0, (480 - total_h) // 2), spacing, style["shloka_color"])
-        return bg_img, text_layer, detect_text_lines(text_layer, 630, 1210)
+        draw.rounded_rectangle([(WIDTH - pw) // 2 - 38, 200, (WIDTH + pw) // 2 + 38, 270], radius=34, fill=style["hook_bg"], outline=style["accent"], width=2)
+        draw_centered_lines(draw, [pill_txt], font_pill, 214, 0, style["hook_text"])
+        draw.rounded_rectangle([75, 845, WIDTH - 75, 1485], radius=34, fill=style["card_bg"], outline=style["accent"], width=3)
+        draw_centered_lines(draw, ["श्लोक और समाधान आगे सुनें..."], font_hint, 1555, 8, style["accent"])
+        font_q, lines, spacing, total_h = fit_text_block(tdraw, get_hook_question(shloka), FONT_SANS_BOLD, WIDTH - 230, 560, 50, 34, 0.48)
+        draw_centered_lines(tdraw, lines, font_q, 875 + max(0, (560 - total_h) // 2), spacing, style["shloka_color"])
+        return bg_img, text_layer, detect_text_lines(text_layer, 865, 1475)
 
     bg_img = create_overlay_base(shloka, style)
     draw = ImageDraw.Draw(bg_img, "RGBA")
@@ -1195,6 +1198,18 @@ def render_stage_layers(
     return bg_img, text_layer, detect_text_lines(text_layer, 960, 1450)
 
 
+def generate_9x16_thumbnail(shloka: dict, style: dict, scene_path: Path, out_thumb: Path, tmp_dir: Path) -> Path:
+    """Generate a crisp 9:16 (1080x1920) thumbnail showing Krishna art + hook question."""
+    bg_rgba, text_rgba, _ = render_stage_layers(shloka, style, "hook", tmp_dir)
+    scene_crop = Image.open(scene_path).convert("RGB").resize((SCENE_W, SCENE_H), Image.Resampling.LANCZOS)
+    canvas = Image.new("RGBA", (WIDTH, HEIGHT), (10, 12, 24, 255))
+    canvas.paste(scene_crop, (SCENE_X, SCENE_Y))
+    composed = Image.alpha_composite(canvas, bg_rgba)
+    composed = Image.alpha_composite(composed, text_rgba)
+    composed.convert("RGB").save(out_thumb, "JPEG", quality=92, optimize=True)
+    return out_thumb
+
+
 def build_video(shloka: dict, voice: str = "hi-IN-MadhurNeural") -> Path:
     OUTPUT_DIR.mkdir(parents=True, exist_ok=True)
     order = shloka["order"]
@@ -1216,34 +1231,34 @@ def build_video(shloka: dict, voice: str = "hi-IN-MadhurNeural") -> Path:
         meaning_audios = [tmp_dir / f"meaning_{i}.mp3" for i in range(len(beats))]
         saar_audio = tmp_dir / "saar.mp3"
 
-        # Consistent, deep, calm Rishi/Muni-style male voice throughout (hi-IN-MadhurNeural)
+        # Calm Rishi/Muni voice with tight high-retention pacing + spoken comment CTA
         pre_hook = shloka.get("hook_audio", "").strip()
         if pre_hook and Path(pre_hook).exists():
             shutil.copy2(pre_hook, hook_audio)
         else:
-            synthesize_tts(hook_question, hook_audio, voice, rate="-6%", pitch="-8Hz", slow_fallback=False)
+            synthesize_tts(hook_question, hook_audio, voice, rate="+4%", pitch="-6Hz", slow_fallback=False)
 
-        synthesize_tts(shloka["sanskrit_tts"], shloka_audio, voice, rate="-12%", pitch="-9Hz", slow_fallback=True)
+        synthesize_tts(shloka["sanskrit_tts"], shloka_audio, voice, rate="-6%", pitch="-7Hz", slow_fallback=True)
         for i, beat_text in enumerate(beats):
-            synthesize_tts(beat_text, meaning_audios[i], voice, rate="-7%", pitch="-8Hz", slow_fallback=False)
-        synthesize_tts(f"जीवन सार: {saar_text}", saar_audio, voice, rate="-8%", pitch="-8Hz", slow_fallback=False)
+            synthesize_tts(beat_text, meaning_audios[i], voice, rate="+2%", pitch="-6Hz", slow_fallback=False)
+        synthesize_tts(f"जीवन सार: {saar_text} कमेंट में जय श्री कृष्ण लिखें।", saar_audio, voice, rate="+2%", pitch="-6Hz", slow_fallback=False)
 
         d_hook_speech = get_duration(hook_audio)
         d_shloka_speech = get_duration(shloka_audio)
         d_beats_speech = [get_duration(p) for p in meaning_audios]
         d_saar_speech = get_duration(saar_audio)
 
-        # Natural pauses: wait for speech to finish completely + pause before next section
+        # Natural tight pauses for >80% retention
         fps = 30.0
         def _align_frames(sec: float) -> float:
             return max(1, int(round(sec * fps))) / fps
 
-        lead_in = 0.15            # brief visual settle after crossfade before speech starts
-        pause_after_hook = 0.65   # pause after hook finishes before Shloka
-        pause_after_shloka = 0.70 # pause after Shloka finishes before Arth
-        pause_between_beats = 0.45
-        pause_after_arth = 0.70   # pause after Arth finishes before Saar
-        pause_after_saar = 0.80   # calm closing breath
+        lead_in = 0.15
+        pause_after_hook = 0.30
+        pause_after_shloka = 0.35
+        pause_between_beats = 0.25
+        pause_after_arth = 0.35
+        pause_after_saar = 0.45
 
         d_hook = _align_frames(d_hook_speech + pause_after_hook)
         d_shloka = _align_frames(lead_in + d_shloka_speech + pause_after_shloka)
@@ -1260,9 +1275,9 @@ def build_video(shloka: dict, voice: str = "hi-IN-MadhurNeural") -> Path:
             f"Arth={[round(x, 2) for x in d_beats_seg]}, Saar={d_saar:.2f}, Total={total_dur:.2f}"
         )
 
-        # Build animated Peacock Feather Quill stages: Hook -> Shloka -> Meaning -> Saar
+        # Build animated Peacock Feather Quill stages: Hook (with Krishna scene visible) -> Shloka -> Meaning -> Saar
         stage_specs = [
-            ("hook", seg_durations[0], "", 1, 1, False),
+            ("hook", seg_durations[0], "", 1, 1, True),
             ("shloka", seg_durations[1], "", 1, 1, True),
         ]
         for i, beat_text in enumerate(beats):
@@ -1342,6 +1357,9 @@ def build_video(shloka: dict, voice: str = "hi-IN-MadhurNeural") -> Path:
             motion_mode=order % 3,
             voice_audio_path=voice_only,
         )
+        thumb_path = out_mp4.with_suffix(".jpg")
+        generate_9x16_thumbnail(shloka, style, scene_path, thumb_path, tmp_dir)
+        print(f"9:16 Thumbnail ready: {thumb_path}")
 
     return out_mp4
 

@@ -35,7 +35,7 @@ jobs:
           YOUTUBE_CLIENT_ID: ${{ secrets.YOUTUBE_CLIENT_ID }}
           YOUTUBE_CLIENT_SECRET: ${{ secrets.YOUTUBE_CLIENT_SECRET }}
           YOUTUBE_REFRESH_TOKEN: ${{ secrets.YOUTUBE_REFRESH_TOKEN }}
-        run: python3 scripts/run_pipeline.py --privacy public
+        run: python3 scripts/run_pipeline.py --privacy public --schedule-peak
 
       - name: Commit updated sequential state
         run: |

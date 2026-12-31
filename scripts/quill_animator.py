@@ -425,7 +425,7 @@ def render_quill_video(
         for lf in range(n_frames):
             if stage_gate[lf]:
                 active_so_far += 1
-            write_p = active_so_far / float(total_active)
+            write_p = min(1.0, (active_so_far / float(total_active)) * 1.18)
             q_vis = float(quill_vis_arr[frame_idx])
             t_sec = frame_idx / FPS
             scene_rgb = get_scene_crop(frame_idx)

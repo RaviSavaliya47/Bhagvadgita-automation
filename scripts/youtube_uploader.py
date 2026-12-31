@@ -103,15 +103,45 @@ def add_to_playlists(youtube, video_id: str, chapter: int) -> list[str]:
     return added
 
 
+def post_engagement_comment(youtube, video_id: str, text: str) -> bool:
+    """Post an engagement prompt comment on the uploaded Short (non-fatal)."""
+    try:
+        youtube.commentThreads().insert(
+            part="snippet",
+            body={
+                "snippet": {
+                    "videoId": video_id,
+                    "topLevelComment": {
+                        "snippet": {"textOriginal": text}
+                    },
+                }
+            },
+        ).execute()
+        print("Engagement comment posted.")
+        return True
+    except Exception as exc:
+        print(f"Warning: Comment post skipped ({exc})")
+        return False
+
+
 def upload_short(
     video_path: Path,
     metadata: dict,
     privacy_status: str = "public",
     thumb_path: Path | None = None,
     chapter: int | None = None,
+    publish_at: str | None = None,
+    engagement_comment: str | None = None,
 ) -> str:
     creds = get_credentials()
     youtube = build("youtube", "v3", credentials=creds)
+
+    status_body: dict = {
+        "privacyStatus": "private" if publish_at else privacy_status,
+        "selfDeclaredMadeForKids": False,
+    }
+    if publish_at:
+        status_body["publishAt"] = publish_at
 
     body = {
         "snippet": {
@@ -122,10 +152,7 @@ def upload_short(
             "defaultLanguage": metadata.get("default_language", "hi"),
             "defaultAudioLanguage": metadata.get("default_audio_language", "hi"),
         },
-        "status": {
-            "privacyStatus": privacy_status,
-            "selfDeclaredMadeForKids": False,
-        },
+        "status": status_body,
     }
 
     media = MediaFileUpload(str(video_path), chunksize=1024 * 1024, resumable=True, mimetype="video/mp4")
@@ -154,5 +181,7 @@ def upload_short(
         set_thumbnail(youtube, video_id, thumb_path)
     if chapter is not None:
         add_to_playlists(youtube, video_id, chapter)
+    if engagement_comment and actual_privacy == "public":
+        post_engagement_comment(youtube, video_id, engagement_comment)
 
     return video_id
