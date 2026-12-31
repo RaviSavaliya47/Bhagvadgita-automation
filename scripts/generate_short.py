@@ -1199,14 +1199,88 @@ def render_stage_layers(
 
 
 def generate_9x16_thumbnail(shloka: dict, style: dict, scene_path: Path, out_thumb: Path, tmp_dir: Path) -> Path:
-    """Generate a crisp 9:16 (1080x1920) thumbnail showing Krishna art + hook question."""
-    bg_rgba, text_rgba, _ = render_stage_layers(shloka, style, "hook", tmp_dir)
-    scene_crop = Image.open(scene_path).convert("RGB").resize((SCENE_W, SCENE_H), Image.Resampling.LANCZOS)
-    canvas = Image.new("RGBA", (WIDTH, HEIGHT), (10, 12, 24, 255))
-    canvas.paste(scene_crop, (SCENE_X, SCENE_Y))
-    composed = Image.alpha_composite(canvas, bg_rgba)
-    composed = Image.alpha_composite(composed, text_rgba)
-    composed.convert("RGB").save(out_thumb, "JPEG", quality=92, optimize=True)
+    """Generate a full-bleed 9:16 (1080x1920) viral Shorts thumbnail (distinct from the video layout)."""
+    # Full-bleed center-cropped 9:16 Krishna/Gita artwork
+    src = Image.open(scene_path).convert("RGB")
+    scale = max(WIDTH / src.width, HEIGHT / src.height)
+    nw, nh = int(round(src.width * scale)), int(round(src.height * scale))
+    resized = src.resize((nw, nh), Image.Resampling.LANCZOS)
+    x0 = (nw - WIDTH) // 2
+    y0 = (nh - HEIGHT) // 2
+    canvas = resized.crop((x0, y0, x0 + WIDTH, y0 + HEIGHT)).convert("RGBA")
+
+    # Top & bottom dark gradient scrims so Krishna stays bright in the center while text pops
+    scrim = Image.new("RGBA", (WIDTH, HEIGHT), (0, 0, 0, 0))
+    sdraw = ImageDraw.Draw(scrim, "RGBA")
+    for y in range(520):
+        a = int(195 * (1.0 - y / 520.0) ** 1.3)
+        sdraw.line([(0, y), (WIDTH, y)], fill=(8, 10, 18, a))
+    for y in range(HEIGHT - 760, HEIGHT):
+        t = (y - (HEIGHT - 760)) / 760.0
+        a = int(230 * (t ** 1.25))
+        sdraw.line([(0, y), (WIDTH, y)], fill=(8, 10, 18, a))
+    canvas = Image.alpha_composite(canvas, scrim)
+
+    hook_q = get_hook_question(shloka)
+    badge = f"भगवद्गीता • {shloka['chapter']}.{shloka['verse']}"
+
+    browser = _find_headless_browser()
+    if (not features.check("raqm")) and browser:
+        font_sans_uri = Path(FONT_SANS_BOLD).as_uri() if Path(FONT_SANS_BOLD).exists() else ""
+        thumb_html = f"""<!doctype html><html><head><meta charset="utf-8"><style>
+@font-face {{ font-family:'GitaSans'; src:url('{font_sans_uri}'); }}
+* {{ box-sizing:border-box; margin:0; padding:0; }}
+html, body {{ width:{WIDTH}px; height:{HEIGHT}px; overflow:hidden; background:transparent;
+  font-family:'GitaSans','Nirmala UI','Noto Sans Devanagari',sans-serif; }}
+.badge {{
+  position:absolute; top:110px; left:50%; transform:translateX(-50%); white-space:nowrap;
+  padding:14px 40px; border-radius:40px; background:#C84B11; border:3px solid #F5C76B;
+  color:#FFFFFF; font-size:36px; font-weight:800; box-shadow:0 8px 24px rgba(0,0,0,0.55);
+}}
+.headline {{
+  position:absolute; left:65px; right:65px; bottom:185px; text-align:center;
+  color:#FFF6E0; font-size:66px; line-height:1.34; font-weight:800;
+  text-shadow:0 6px 24px rgba(0,0,0,0.95), 0 2px 6px rgba(0,0,0,0.95);
+}}
+.sub {{
+  position:absolute; left:0; right:0; bottom:95px; text-align:center;
+  color:#F5C76B; font-size:34px; font-weight:700;
+  text-shadow:0 3px 12px rgba(0,0,0,0.9);
+}}
+</style></head><body>
+  <div class="badge">{html.escape(badge)}</div>
+  <div class="headline">{html.escape(hook_q)}</div>
+  <div class="sub">श्रीकृष्ण का अनमोल उत्तर 🙏 • {html.escape(CHANNEL_HANDLE)}</div>
+</body></html>"""
+        hf = tmp_dir / "thumb_9x16.html"
+        pf = tmp_dir / "thumb_9x16.png"
+        hf.write_text(thumb_html, encoding="utf-8")
+        try:
+            subprocess.run(
+                [
+                    browser, "--headless=new", "--disable-gpu", "--hide-scrollbars",
+                    "--default-background-color=00000000", f"--window-size={WIDTH},{HEIGHT}",
+                    f"--screenshot={pf}", hf.as_uri(),
+                ],
+                check=True, capture_output=True,
+            )
+            fg = Image.open(pf).convert("RGBA").resize((WIDTH, HEIGHT), Image.Resampling.LANCZOS)
+            canvas = Image.alpha_composite(canvas, fg)
+        finally:
+            hf.unlink(missing_ok=True)
+            pf.unlink(missing_ok=True)
+    else:
+        draw = ImageDraw.Draw(canvas, "RGBA")
+        f_badge = ImageFont.truetype(FONT_SANS_BOLD, 36)
+        bw = draw.textbbox((0, 0), badge, font=f_badge)[2]
+        draw.rounded_rectangle([(WIDTH - bw) // 2 - 40, 110, (WIDTH + bw) // 2 + 40, 184], radius=38, fill=(200, 75, 17, 255), outline=(245, 199, 107, 255), width=3)
+        draw_centered_lines(draw, [badge], f_badge, 126, 0, (255, 255, 255))
+        f_hl, lines, spacing, total_h = fit_text_block(draw, hook_q, FONT_SANS_BOLD, WIDTH - 130, 460, 66, 42, 0.36)
+        y_hl = HEIGHT - 200 - total_h
+        draw_centered_lines(draw, lines, f_hl, y_hl, spacing, (255, 246, 224))
+        draw_centered_lines(draw, [f"श्रीकृष्ण का अनमोल उत्तर 🙏 • {CHANNEL_HANDLE}"], ImageFont.truetype(FONT_SANS_BOLD, 34), HEIGHT - 115, 0, (245, 199, 107))
+
+    canvas.convert("RGB").save(out_thumb, "JPEG", quality=92, optimize=True)
     return out_thumb
 
 
