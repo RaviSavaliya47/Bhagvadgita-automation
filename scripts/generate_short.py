@@ -813,19 +813,8 @@ html, body {{
 
 
 def _build_cutout_bg(style: dict) -> Image.Image:
-    """Load 9:16 theme background with consistent full-video black overlay and scene cutout."""
-    bg_candidate = BACKGROUNDS_DIR / style.get("bg_file", "")
-    if bg_candidate.exists():
-        img = Image.open(bg_candidate).convert("RGBA").resize((WIDTH, HEIGHT), Image.Resampling.LANCZOS)
-    else:
-        bg_path = ASSETS_DIR / "short_bg.jpg"
-        img = Image.open(bg_path).convert("RGBA").resize((WIDTH, HEIGHT), Image.Resampling.LANCZOS)
-        tint_layer = Image.new("RGBA", (WIDTH, HEIGHT), style["bg_tint"])
-        img = Image.alpha_composite(img, tint_layer)
-
-    # Consistent full-video black overlay matching the opening Hook (0.58 opacity)
-    img = Image.alpha_composite(img, Image.new("RGBA", (WIDTH, HEIGHT), (10, 12, 24, 148)))
-
+    """Return continuous dark overlay layer with transparent scene cutout (3D parallax bg sits behind)."""
+    img = Image.new("RGBA", (WIDTH, HEIGHT), (10, 12, 24, 148))
     alpha = img.getchannel("A")
     alpha_draw = ImageDraw.Draw(alpha)
     alpha_draw.rounded_rectangle(
@@ -1508,6 +1497,8 @@ def build_video(shloka: dict, voice: str = "hi-IN-MadhurNeural") -> Path:
 
         prog_hex = style["progress_hex"].replace("0x", "")
         prog_rgb = (int(prog_hex[0:2], 16), int(prog_hex[2:4], 16), int(prog_hex[4:6], 16))
+        bg_candidate = BACKGROUNDS_DIR / style.get("bg_file", "")
+        parallax_bg = bg_candidate if bg_candidate.exists() else (ASSETS_DIR / "short_bg.jpg")
         render_quill_video(
             stages=stages,
             scene_path=scene_path,
@@ -1517,6 +1508,7 @@ def build_video(shloka: dict, voice: str = "hi-IN-MadhurNeural") -> Path:
             progress_rgb=prog_rgb,
             motion_mode=order % 3,
             voice_audio_path=voice_only,
+            parallax_bg_path=parallax_bg,
         )
         thumb_path = out_mp4.with_suffix(".jpg")
         generate_9x16_thumbnail(shloka, style, scene_path, thumb_path, tmp_dir)
