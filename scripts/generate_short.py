@@ -1282,11 +1282,11 @@ def generate_9x16_thumbnail(shloka: dict, style: dict, scene_path: Path, out_thu
         max_chars = max(len(line1), len(line2))
         hl_size = 112 if max_chars <= 10 else (98 if max_chars <= 14 else 84)
         if is_gold:
-            l1_css = "background:linear-gradient(180deg,#FFF9D6 0%,#FFD24C 45%,#D97706 100%); -webkit-background-clip:text; -webkit-text-fill-color:transparent;"
-            l2_css = l1_css
+            l1_css = "color:#FFD646;"
+            l2_css = "color:#FFBE2E;"
         else:
             l1_css = "color:#FFFFFF;"
-            l2_css = "background:linear-gradient(180deg,#FF6E4A 0%,#E51919 60%,#8A0000 100%); -webkit-background-clip:text; -webkit-text-fill-color:transparent;"
+            l2_css = "color:#FF3B24;"
 
         thumb_html = f"""<!doctype html><html><head><meta charset="utf-8"><style>
 @font-face {{ font-family:'GitaDisplay'; src:url('{font_disp_uri}'); }}
