@@ -242,7 +242,6 @@ def detect_text_lines(text_rgba: Image.Image, y_min: int, y_max: int) -> list[tu
 def _composite_quill_and_text(
     stage: QuillStage,
     scene_rgb: np.ndarray,
-    parallax_bg_rgb: np.ndarray | None,
     write_p: float,
     quill_vis: float,
     t_sec: float,
@@ -253,41 +252,35 @@ def _composite_quill_and_text(
     progress_rgb: tuple[int, int, int],
     total_progress: float,
 ) -> np.ndarray:
-    """Render one RGB24 frame with 4-layer 3D parallax depth, shaped text, particles, and progress bar."""
-    bg_arr = np.asarray(stage.bg_rgba, dtype=np.float32)
+    """Render one RGB24 frame with speech-synced quill entrance/exit animation."""
+    frame = np.array(stage.bg_rgba, dtype=np.uint8)
 
-    if parallax_bg_rgb is not None:
-        # Layer 1 (Far 0.3x): slow-drifting 9:16 theme background
-        rgb = parallax_bg_rgb.astype(np.float32)
-        # Layer 2: continuous dark overlay + foreground chrome (badge, card, borders)
-        ov_alpha = bg_arr[:, :, 3:4] / 255.0
-        rgb = rgb * (1.0 - ov_alpha) + bg_arr[:, :, :3] * ov_alpha
-    else:
-        rgb = bg_arr[:, :, :3].copy()
-
-    # Layer 3 (Midground 1.0x): animated Ken Burns scene inside cutout
+    # Insert animated scene inside cutout when visible
     if stage.show_scene:
-        cut_alpha = bg_arr[SCENE_Y:SCENE_Y + SCENE_H, SCENE_X:SCENE_X + SCENE_W, 3:4] / 255.0
-        scene_mix = rgb[SCENE_Y:SCENE_Y + SCENE_H, SCENE_X:SCENE_X + SCENE_W] * cut_alpha + scene_rgb.astype(np.float32) * (1.0 - cut_alpha)
-        rgb[SCENE_Y:SCENE_Y + SCENE_H, SCENE_X:SCENE_X + SCENE_W] = scene_mix
+        cut_alpha = frame[SCENE_Y:SCENE_Y + SCENE_H, SCENE_X:SCENE_X + SCENE_W, 3:4].astype(np.float32) / 255.0
+        bg_slice = frame[SCENE_Y:SCENE_Y + SCENE_H, SCENE_X:SCENE_X + SCENE_W, :3].astype(np.float32)
+        blended = bg_slice * cut_alpha + scene_rgb.astype(np.float32) * (1.0 - cut_alpha)
+        frame[SCENE_Y:SCENE_Y + SCENE_H, SCENE_X:SCENE_X + SCENE_W, :3] = blended.astype(np.uint8)
 
-    # Layer 4 (Atmosphere 1.6x): subtle floating golden dust particles
+    rgb = frame[:, :, :3].astype(np.float32)
+
+    # Display full shaped text cleanly (character-by-character & quill pen animation removed)
+    text_arr = np.asarray(stage.text_rgba, dtype=np.float32)
+    t_alpha = text_arr[:, :, 3:4] / 255.0
+    rgb = rgb * (1.0 - t_alpha) + text_arr[:, :, :3] * t_alpha
+
+    # Subtle floating golden dust particles
     for px0, py0, spd_x, spd_y, rad in particles:
-        px = int((px0 + t_sec * spd_x * 1.6 + 24.0 * math.sin(t_sec * 0.9 + py0 * 0.01)) % WIDTH)
-        py = int((py0 - t_sec * spd_y * 1.6) % HEIGHT)
+        px = int((px0 + t_sec * spd_x + 18.0 * math.sin(t_sec * 0.9 + py0 * 0.01)) % WIDTH)
+        py = int((py0 - t_sec * spd_y) % HEIGHT)
         x_a, x_b = max(0, px - rad), min(WIDTH, px + rad + 1)
         y_a, y_b = max(0, py - rad), min(HEIGHT, py + rad + 1)
         if x_b > x_a and y_b > y_a:
             rgb[y_a:y_b, x_a:x_b] = np.clip(
-                rgb[y_a:y_b, x_a:x_b] * 0.70 + np.array([245.0, 205.0, 110.0], dtype=np.float32) * 0.30,
+                rgb[y_a:y_b, x_a:x_b] * 0.72 + np.array([245.0, 205.0, 110.0], dtype=np.float32) * 0.28,
                 0,
                 255,
             )
-
-    # Layer 5 (Foreground 0.0x locked): crisp shaped text
-    text_arr = np.asarray(stage.text_rgba, dtype=np.float32)
-    t_alpha = text_arr[:, :, 3:4] / 255.0
-    rgb = rgb * (1.0 - t_alpha) + text_arr[:, :, :3] * t_alpha
 
     # Thin golden progress bar at bottom
     bar_w = int(870 * min(1.0, max(0.0, total_progress)))
@@ -306,9 +299,8 @@ def render_quill_video(
     progress_rgb: tuple[int, int, int],
     motion_mode: int = 0,
     voice_audio_path: Path | None = None,
-    parallax_bg_path: Path | None = None,
 ) -> Path:
-    """Stream animated 30fps RGB24 frames to FFmpeg with 4-layer 3D parallax & crossfades."""
+    """Stream animated 30fps RGB24 frames to FFmpeg with speech-synced quill animations."""
     quill_img, quill_tip = build_peacock_quill_sprite()
     quill_arr = np.asarray(quill_img, dtype=np.float32)
     glow_arr = np.asarray(build_glow_sprite(), dtype=np.float32)
@@ -316,12 +308,6 @@ def render_quill_video(
     # Pre-scale scene image for smooth Ken Burns zoom/pan
     scene_src = Image.open(scene_path).convert("RGB").resize((1200, 640), Image.Resampling.LANCZOS)
     scene_np = np.asarray(scene_src, dtype=np.uint8)
-
-    # Pre-scale 9:16 background for subtle 0.3x far-layer 3D parallax
-    parallax_np = None
-    if parallax_bg_path and parallax_bg_path.exists():
-        p_src = Image.open(parallax_bg_path).convert("RGB").resize((1160, 2060), Image.Resampling.LANCZOS)
-        parallax_np = np.asarray(p_src, dtype=np.uint8)
 
     rng = random.Random(108)
     particles = [
@@ -364,24 +350,6 @@ def render_quill_video(
         crop = Image.fromarray(scene_np[y0:y0 + ch, x0:x0 + cw]).resize((SCENE_W, SCENE_H), Image.Resampling.BILINEAR)
         return np.asarray(crop, dtype=np.uint8)
 
-    def get_parallax_crop(frame_idx: int) -> np.ndarray | None:
-        if parallax_np is None:
-            return None
-        p = frame_idx / max(1, total_frames - 1)
-        zoom = 1.0 + 0.045 * p
-        cw = int(1160 / zoom)
-        ch = int(2060 / zoom)
-        # Counter-drift relative to midground scene for real 3D parallax depth
-        if motion_mode == 1:
-            x0 = int((1160 - cw) * (1.0 - p) * 0.5)
-        elif motion_mode == 2:
-            x0 = int((1160 - cw) * p * 0.5)
-        else:
-            x0 = (1160 - cw) // 2
-        y0 = int((2060 - ch) * (0.3 + 0.4 * p))
-        crop = Image.fromarray(parallax_np[y0:y0 + ch, x0:x0 + cw]).resize((WIDTH, HEIGHT), Image.Resampling.BILINEAR)
-        return np.asarray(crop, dtype=np.uint8)
-
     frame_idx = 0
     prev_end_frame: np.ndarray | None = None
 
@@ -397,11 +365,9 @@ def render_quill_video(
             q_vis = float(quill_vis_arr[frame_idx])
             t_sec = frame_idx / FPS
             scene_rgb = get_scene_crop(frame_idx)
-            p_bg_rgb = get_parallax_crop(frame_idx)
             cur_rgb = _composite_quill_and_text(
                 stage=stage,
                 scene_rgb=scene_rgb,
-                parallax_bg_rgb=p_bg_rgb,
                 write_p=write_p,
                 quill_vis=q_vis,
                 t_sec=t_sec,
