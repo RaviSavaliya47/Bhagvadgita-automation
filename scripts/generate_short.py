@@ -23,7 +23,7 @@ try:
     from gtts import gTTS
 except ImportError:
     gTTS = None
-from PIL import Image, ImageDraw, ImageFilter, ImageFont, features
+from PIL import Image, ImageDraw, ImageFont, features
 from quill_animator import QuillStage, detect_text_lines, render_quill_video
 from seo_metadata import get_curated_entry
 
@@ -1367,18 +1367,7 @@ html, body {{ width:{WIDTH}px; height:{HEIGHT}px; overflow:hidden; background:tr
         draw.rounded_rectangle([(WIDTH - sw) // 2 - 36, y_rib, (WIDTH + sw) // 2 + 36, y_rib + 58], radius=29, fill=(16, 12, 8, 215), outline=(245, 199, 107, 220), width=2)
         draw_centered_lines(draw, [sub_label], f_sub, y_rib + 11, 0, (255, 240, 194))
 
-    poster_rgb = canvas.convert("RGB")
-
-    # Place sharp 9:16 poster (405x720) in the center of a 1280x720 (16:9) blurred-dark canvas
-    # so YouTube displays the exact 9:16 poster uncropped on both Shorts shelves & Desktop/Search.
-    out_w, out_h = 1280, 720
-    pw, ph = 405, 720
-    bg_16x9 = Image.open(scene_path).convert("RGB").resize((out_w, out_h), Image.Resampling.LANCZOS)
-    bg_16x9 = bg_16x9.filter(ImageFilter.GaussianBlur(radius=16)).convert("RGBA")
-    bg_16x9 = Image.alpha_composite(bg_16x9, Image.new("RGBA", (out_w, out_h), (8, 8, 14, 185))).convert("RGB")
-    poster_small = poster_rgb.resize((pw, ph), Image.Resampling.LANCZOS)
-    bg_16x9.paste(poster_small, ((out_w - pw) // 2, 0))
-    bg_16x9.save(out_thumb, "JPEG", quality=92, optimize=True)
+    canvas.convert("RGB").save(out_thumb, "JPEG", quality=92, optimize=True)
     return out_thumb
 
 
