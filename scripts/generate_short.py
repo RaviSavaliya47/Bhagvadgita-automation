@@ -1361,7 +1361,7 @@ html, body {{ width:{WIDTH}px; height:{HEIGHT}px; overflow:hidden; background:tr
             bw = draw.textbbox((0, 0), ln, font=f_hl)[2]
             x = (WIDTH - bw) // 2
             draw.text((x, y_pos), ln, font=f_hl, fill=col, stroke_width=5, stroke_fill=(28, 10, 0))
-        f_sub = ImageFont.truetype(FONT_SANS_BOLD, 30)
+        f_sub = ImageFont.truetype(FONT_DISPLAY, 30)
         sw = draw.textbbox((0, 0), sub_label, font=f_sub)[2]
         y_rib = 64 + (hl_size + 14) * 2 + 20
         draw.rounded_rectangle([(WIDTH - sw) // 2 - 36, y_rib, (WIDTH + sw) // 2 + 36, y_rib + 58], radius=29, fill=(16, 12, 8, 215), outline=(245, 199, 107, 220), width=2)
