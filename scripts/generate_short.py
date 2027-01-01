@@ -1223,9 +1223,32 @@ def render_stage_layers(
     return bg_img, text_layer, detect_text_lines(text_layer, 960, 1450)
 
 
+def get_thumb_headline(shloka: dict) -> tuple[str, str]:
+    """Return a punchy 2-line (3-5 word) Hindi poster headline for 9:16 thumbnails."""
+    curated = get_curated_entry(shloka)
+    if curated:
+        # e.g. "फल की चिंता छोड़ो 🙏 Krishna Karma Quote" -> "फल की" / "चिंता छोड़ो!"
+        short = curated[2].split("🙏")[0].strip()
+        words = short.split()
+        if len(words) >= 3:
+            mid = len(words) // 2
+            return " ".join(words[:mid]), " ".join(words[mid:]) + ("!" if not words[-1].endswith(("!", "?")) else "")
+        return short, "गीता का रहस्य!"
+
+    meaning = clean_hindi_meaning(shloka.get("hindi_meaning", ""))
+    clause = re.split(r"[।?!,]", meaning)[0].strip()
+    words = [w for w in clause.split() if w][:5]
+    if len(words) >= 3:
+        mid = len(words) // 2
+        return " ".join(words[:mid]), " ".join(words[mid:]) + "!"
+    return f"गीता अध्याय {shloka['chapter']}", f"श्लोक {shloka['verse']} सार!"
+
+
 def generate_9x16_thumbnail(shloka: dict, style: dict, scene_path: Path, out_thumb: Path, tmp_dir: Path) -> Path:
-    """Generate a full-bleed 9:16 (1080x1920) viral Shorts thumbnail (distinct from the video layout)."""
-    # Full-bleed center-cropped 9:16 Krishna/Gita artwork
+    """
+    Generate a high-CTR full-bleed 9:16 (1080x1920) poster thumbnail matching
+    the top 3D-gold / crimson-white viral Shorts style + A/B variant.
+    """
     src = Image.open(scene_path).convert("RGB")
     scale = max(WIDTH / src.width, HEIGHT / src.height)
     nw, nh = int(round(src.width * scale)), int(round(src.height * scale))
@@ -1234,48 +1257,71 @@ def generate_9x16_thumbnail(shloka: dict, style: dict, scene_path: Path, out_thu
     y0 = (nh - HEIGHT) // 2
     canvas = resized.crop((x0, y0, x0 + WIDTH, y0 + HEIGHT)).convert("RGBA")
 
-    # Top & bottom dark gradient scrims so Krishna stays bright in the center while text pops
+    # Strong top gradient scrim for 3D poster headline + subtle bottom vignette
     scrim = Image.new("RGBA", (WIDTH, HEIGHT), (0, 0, 0, 0))
     sdraw = ImageDraw.Draw(scrim, "RGBA")
-    for y in range(520):
-        a = int(195 * (1.0 - y / 520.0) ** 1.3)
+    for y in range(740):
+        a = int(225 * (1.0 - y / 740.0) ** 1.15)
         sdraw.line([(0, y), (WIDTH, y)], fill=(8, 10, 18, a))
-    for y in range(HEIGHT - 760, HEIGHT):
-        t = (y - (HEIGHT - 760)) / 760.0
-        a = int(230 * (t ** 1.25))
+    for y in range(HEIGHT - 280, HEIGHT):
+        t = (y - (HEIGHT - 280)) / 280.0
+        a = int(165 * (t ** 1.3))
         sdraw.line([(0, y), (WIDTH, y)], fill=(8, 10, 18, a))
     canvas = Image.alpha_composite(canvas, scrim)
 
-    hook_q = get_hook_question(shloka)
-    badge = f"भगवद्गीता • {shloka['chapter']}.{shloka['verse']}"
+    line1, line2 = get_thumb_headline(shloka)
+    sub_label = f"श्रीमद् भगवद् गीता | अध्याय {shloka['chapter']} • श्लोक {shloka['verse']}"
+    # A/B thumbnail style: odd orders = 3D Gold Poster, even orders = Crimson-White Drama
+    is_gold = (int(shloka.get("order", 1)) % 2 == 1)
 
     browser = _find_headless_browser()
     if (not features.check("raqm")) and browser:
         font_sans_uri = Path(FONT_SANS_BOLD).as_uri() if Path(FONT_SANS_BOLD).exists() else ""
+        if is_gold:
+            l1_css = "background:linear-gradient(180deg,#FFF7CC 0%,#FFD04D 48%,#D47A00 100%); -webkit-background-clip:text; -webkit-text-fill-color:transparent;"
+            l2_css = l1_css
+        else:
+            l1_css = "color:#FFFFFF;"
+            l2_css = "background:linear-gradient(180deg,#FF6B4A 0%,#E61C1C 65%,#8F0000 100%); -webkit-background-clip:text; -webkit-text-fill-color:transparent;"
+
         thumb_html = f"""<!doctype html><html><head><meta charset="utf-8"><style>
-@font-face {{ font-family:'GitaSans'; src:url('{font_sans_uri}'); }}
+@font-face {{ font-family:'GitaBold'; src:url('{font_sans_uri}'); }}
 * {{ box-sizing:border-box; margin:0; padding:0; }}
 html, body {{ width:{WIDTH}px; height:{HEIGHT}px; overflow:hidden; background:transparent;
-  font-family:'GitaSans','Nirmala UI','Noto Sans Devanagari',sans-serif; }}
-.badge {{
-  position:absolute; top:110px; left:50%; transform:translateX(-50%); white-space:nowrap;
-  padding:14px 40px; border-radius:40px; background:#C84B11; border:3px solid #F5C76B;
-  color:#FFFFFF; font-size:36px; font-weight:800; box-shadow:0 8px 24px rgba(0,0,0,0.55);
+  font-family:'GitaBold','Nirmala UI','Noto Sans Devanagari',sans-serif; }}
+.top-wrap {{
+  position:absolute; top:58px; left:40px; right:40px;
+  display:flex; flex-direction:column; align-items:center; text-align:center;
 }}
-.headline {{
-  position:absolute; left:65px; right:65px; bottom:185px; text-align:center;
-  color:#FFF6E0; font-size:66px; line-height:1.34; font-weight:800;
-  text-shadow:0 6px 24px rgba(0,0,0,0.95), 0 2px 6px rgba(0,0,0,0.95);
+.hl-wrap {{ position:relative; display:inline-block; line-height:1.12; }}
+.l1, .l2 {{
+  font-size:98px; font-weight:900; letter-spacing:-0.5px;
+  filter:drop-shadow(0 6px 0 #1A0A00) drop-shadow(0 12px 24px rgba(0,0,0,0.95));
+  -webkit-text-stroke:3px #1E0D02;
 }}
-.sub {{
-  position:absolute; left:0; right:0; bottom:95px; text-align:center;
-  color:#F5C76B; font-size:34px; font-weight:700;
-  text-shadow:0 3px 12px rgba(0,0,0,0.9);
+.l1 {{ {l1_css} }}
+.l2 {{ {l2_css} margin-top:4px; }}
+.ribbon {{
+  margin-top:22px; display:inline-flex; align-items:center; gap:18px;
+  padding:10px 32px; border-radius:32px;
+  background:rgba(16,12,8,0.78); border:2px solid rgba(245,199,107,0.75);
+  box-shadow:0 6px 20px rgba(0,0,0,0.7);
 }}
+.dot {{ width:38px; height:2px; background:linear-gradient(90deg,transparent,#F5C76B); }}
+.dot.r {{ background:linear-gradient(90deg,#F5C76B,transparent); }}
+.sub {{ color:#FFF0C2; font-size:32px; font-weight:700; white-space:nowrap; }}
 </style></head><body>
-  <div class="badge">{html.escape(badge)}</div>
-  <div class="headline">{html.escape(hook_q)}</div>
-  <div class="sub">श्रीकृष्ण का अनमोल उत्तर 🙏 • {html.escape(CHANNEL_HANDLE)}</div>
+  <div class="top-wrap">
+    <div class="hl-wrap">
+      <div class="l1">{html.escape(line1)}</div>
+      <div class="l2">{html.escape(line2)}</div>
+    </div>
+    <div class="ribbon">
+      <div class="dot"></div>
+      <div class="sub">{html.escape(sub_label)}</div>
+      <div class="dot r"></div>
+    </div>
+  </div>
 </body></html>"""
         hf = tmp_dir / "thumb_9x16.html"
         pf = tmp_dir / "thumb_9x16.png"
@@ -1296,14 +1342,15 @@ html, body {{ width:{WIDTH}px; height:{HEIGHT}px; overflow:hidden; background:tr
             pf.unlink(missing_ok=True)
     else:
         draw = ImageDraw.Draw(canvas, "RGBA")
-        f_badge = ImageFont.truetype(FONT_SANS_BOLD, 36)
-        bw = draw.textbbox((0, 0), badge, font=f_badge)[2]
-        draw.rounded_rectangle([(WIDTH - bw) // 2 - 40, 110, (WIDTH + bw) // 2 + 40, 184], radius=38, fill=(200, 75, 17, 255), outline=(245, 199, 107, 255), width=3)
-        draw_centered_lines(draw, [badge], f_badge, 126, 0, (255, 255, 255))
-        f_hl, lines, spacing, total_h = fit_text_block(draw, hook_q, FONT_SANS_BOLD, WIDTH - 130, 460, 66, 42, 0.36)
-        y_hl = HEIGHT - 200 - total_h
-        draw_centered_lines(draw, lines, f_hl, y_hl, spacing, (255, 246, 224))
-        draw_centered_lines(draw, [f"श्रीकृष्ण का अनमोल उत्तर 🙏 • {CHANNEL_HANDLE}"], ImageFont.truetype(FONT_SANS_BOLD, 34), HEIGHT - 115, 0, (245, 199, 107))
+        f_hl = ImageFont.truetype(FONT_SANS_BOLD, 92)
+        c_l1 = (255, 224, 110) if is_gold else (255, 255, 255)
+        c_l2 = (255, 198, 60) if is_gold else (255, 72, 48)
+        draw_centered_lines(draw, [line1], f_hl, 70, 0, c_l1)
+        draw_centered_lines(draw, [line2], f_hl, 180, 0, c_l2)
+        f_sub = ImageFont.truetype(FONT_SANS_BOLD, 32)
+        sw = draw.textbbox((0, 0), sub_label, font=f_sub)[2]
+        draw.rounded_rectangle([(WIDTH - sw) // 2 - 36, 305, (WIDTH + sw) // 2 + 36, 366], radius=30, fill=(16, 12, 8, 210), outline=(245, 199, 107, 220), width=2)
+        draw_centered_lines(draw, [sub_label], f_sub, 316, 0, (255, 240, 194))
 
     canvas.convert("RGB").save(out_thumb, "JPEG", quality=92, optimize=True)
     return out_thumb
