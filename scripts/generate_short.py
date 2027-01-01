@@ -42,6 +42,7 @@ def _pick_font(primary: str, *fallbacks: str) -> str:
     return primary
 
 
+FONT_DISPLAY = _pick_font(str(ROOT_DIR / "assets" / "fonts" / "RozhaOne-Regular.ttf"), "/usr/share/fonts/truetype/noto/NotoSerifDevanagari-Bold.ttf", "C:/Windows/Fonts/NirmalaB.ttf")
 FONT_SERIF_BOLD = _pick_font("/usr/share/fonts/truetype/noto/NotoSerifDevanagari-Bold.ttf", "C:/Windows/Fonts/NirmalaB.ttf", "C:/Windows/Fonts/Nirmala.ttc")
 FONT_SANS_BOLD = _pick_font("/usr/share/fonts/truetype/noto/NotoSansDevanagari-Bold.ttf", "C:/Windows/Fonts/NirmalaB.ttf", "C:/Windows/Fonts/Nirmala.ttc")
 FONT_SANS_REG = _pick_font("/usr/share/fonts/truetype/noto/NotoSansDevanagari-Regular.ttf", "C:/Windows/Fonts/Nirmala.ttc")
@@ -1276,40 +1277,49 @@ def generate_9x16_thumbnail(shloka: dict, style: dict, scene_path: Path, out_thu
 
     browser = _find_headless_browser()
     if (not features.check("raqm")) and browser:
+        font_disp_uri = Path(FONT_DISPLAY).as_uri() if Path(FONT_DISPLAY).exists() else ""
         font_sans_uri = Path(FONT_SANS_BOLD).as_uri() if Path(FONT_SANS_BOLD).exists() else ""
+        max_chars = max(len(line1), len(line2))
+        hl_size = 112 if max_chars <= 10 else (98 if max_chars <= 14 else 84)
         if is_gold:
-            l1_css = "background:linear-gradient(180deg,#FFF7CC 0%,#FFD04D 48%,#D47A00 100%); -webkit-background-clip:text; -webkit-text-fill-color:transparent;"
+            l1_css = "background:linear-gradient(180deg,#FFF9D6 0%,#FFD24C 45%,#D97706 100%); -webkit-background-clip:text; -webkit-text-fill-color:transparent;"
             l2_css = l1_css
         else:
             l1_css = "color:#FFFFFF;"
-            l2_css = "background:linear-gradient(180deg,#FF6B4A 0%,#E61C1C 65%,#8F0000 100%); -webkit-background-clip:text; -webkit-text-fill-color:transparent;"
+            l2_css = "background:linear-gradient(180deg,#FF6E4A 0%,#E51919 60%,#8A0000 100%); -webkit-background-clip:text; -webkit-text-fill-color:transparent;"
 
         thumb_html = f"""<!doctype html><html><head><meta charset="utf-8"><style>
+@font-face {{ font-family:'GitaDisplay'; src:url('{font_disp_uri}'); }}
 @font-face {{ font-family:'GitaBold'; src:url('{font_sans_uri}'); }}
 * {{ box-sizing:border-box; margin:0; padding:0; }}
-html, body {{ width:{WIDTH}px; height:{HEIGHT}px; overflow:hidden; background:transparent;
-  font-family:'GitaBold','Nirmala UI','Noto Sans Devanagari',sans-serif; }}
+html, body {{ width:{WIDTH}px; height:{HEIGHT}px; overflow:hidden; background:transparent; }}
 .top-wrap {{
-  position:absolute; top:58px; left:40px; right:40px;
+  position:absolute; top:42px; left:28px; right:28px; padding:16px 12px;
   display:flex; flex-direction:column; align-items:center; text-align:center;
 }}
-.hl-wrap {{ position:relative; display:inline-block; line-height:1.12; }}
+.hl-wrap {{
+  display:flex; flex-direction:column; align-items:center;
+  font-family:'GitaDisplay','GitaBold','Nirmala UI',serif;
+  line-height:1.24; padding:18px 20px 8px 20px;
+}}
 .l1, .l2 {{
-  font-size:98px; font-weight:900; letter-spacing:-0.5px;
-  filter:drop-shadow(0 6px 0 #1A0A00) drop-shadow(0 12px 24px rgba(0,0,0,0.95));
-  -webkit-text-stroke:3px #1E0D02;
+  font-size:{hl_size}px; font-weight:400; letter-spacing:0.5px;
+  padding:8px 16px; white-space:nowrap; paint-order:stroke fill;
+  filter:drop-shadow(0 4px 0 #3A1800) drop-shadow(0 8px 0 #1A0800) drop-shadow(0 14px 26px rgba(0,0,0,0.95));
+  -webkit-text-stroke:6px #1E0B00;
 }}
 .l1 {{ {l1_css} }}
-.l2 {{ {l2_css} margin-top:4px; }}
+.l2 {{ {l2_css} margin-top:2px; }}
 .ribbon {{
-  margin-top:22px; display:inline-flex; align-items:center; gap:18px;
-  padding:10px 32px; border-radius:32px;
-  background:rgba(16,12,8,0.78); border:2px solid rgba(245,199,107,0.75);
-  box-shadow:0 6px 20px rgba(0,0,0,0.7);
+  margin-top:16px; display:inline-flex; align-items:center; gap:16px;
+  padding:10px 30px; border-radius:32px;
+  background:rgba(16,12,8,0.82); border:2px solid rgba(245,199,107,0.8);
+  box-shadow:0 6px 20px rgba(0,0,0,0.75);
+  font-family:'GitaBold','Nirmala UI',sans-serif;
 }}
-.dot {{ width:38px; height:2px; background:linear-gradient(90deg,transparent,#F5C76B); }}
+.dot {{ width:34px; height:2px; background:linear-gradient(90deg,transparent,#F5C76B); }}
 .dot.r {{ background:linear-gradient(90deg,#F5C76B,transparent); }}
-.sub {{ color:#FFF0C2; font-size:32px; font-weight:700; white-space:nowrap; }}
+.sub {{ color:#FFF0C2; font-size:30px; font-weight:700; white-space:nowrap; }}
 </style></head><body>
   <div class="top-wrap">
     <div class="hl-wrap">
@@ -1342,15 +1352,20 @@ html, body {{ width:{WIDTH}px; height:{HEIGHT}px; overflow:hidden; background:tr
             pf.unlink(missing_ok=True)
     else:
         draw = ImageDraw.Draw(canvas, "RGBA")
-        f_hl = ImageFont.truetype(FONT_SANS_BOLD, 92)
+        max_chars = max(len(line1), len(line2))
+        hl_size = 104 if max_chars <= 10 else (92 if max_chars <= 14 else 78)
+        f_hl = ImageFont.truetype(FONT_DISPLAY, hl_size)
         c_l1 = (255, 224, 110) if is_gold else (255, 255, 255)
         c_l2 = (255, 198, 60) if is_gold else (255, 72, 48)
-        draw_centered_lines(draw, [line1], f_hl, 70, 0, c_l1)
-        draw_centered_lines(draw, [line2], f_hl, 180, 0, c_l2)
-        f_sub = ImageFont.truetype(FONT_SANS_BOLD, 32)
+        for ln, y_pos, col in ((line1, 64, c_l1), (line2, 64 + hl_size + 14, c_l2)):
+            bw = draw.textbbox((0, 0), ln, font=f_hl)[2]
+            x = (WIDTH - bw) // 2
+            draw.text((x, y_pos), ln, font=f_hl, fill=col, stroke_width=5, stroke_fill=(28, 10, 0))
+        f_sub = ImageFont.truetype(FONT_SANS_BOLD, 30)
         sw = draw.textbbox((0, 0), sub_label, font=f_sub)[2]
-        draw.rounded_rectangle([(WIDTH - sw) // 2 - 36, 305, (WIDTH + sw) // 2 + 36, 366], radius=30, fill=(16, 12, 8, 210), outline=(245, 199, 107, 220), width=2)
-        draw_centered_lines(draw, [sub_label], f_sub, 316, 0, (255, 240, 194))
+        y_rib = 64 + (hl_size + 14) * 2 + 20
+        draw.rounded_rectangle([(WIDTH - sw) // 2 - 36, y_rib, (WIDTH + sw) // 2 + 36, y_rib + 58], radius=29, fill=(16, 12, 8, 215), outline=(245, 199, 107, 220), width=2)
+        draw_centered_lines(draw, [sub_label], f_sub, y_rib + 11, 0, (255, 240, 194))
 
     canvas.convert("RGB").save(out_thumb, "JPEG", quality=92, optimize=True)
     return out_thumb
